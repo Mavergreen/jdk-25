@@ -260,7 +260,7 @@ grep -qx 'pins:       contents: read' "$T/jobs" || fail "the pins job's permissi
 if grep '^pins:' "$T/jobs" | grep -q 'write\|git push\|gh workflow'; then fail "the pins job can write"; fi
 if grep '^push:' "$T/jobs" | grep -q 'pin-source-tarballs\|curl\|install@'; then fail "the push job touches upstream's tarballs"; fi
 [ "$(grep -A1 '^push:     permissions:$' "$T/jobs" | tail -1)" = 'push:       contents: read' ] \
-  && ! grep '^push:' "$T/jobs" | grep -q 'contents: write$\|actions: write' || fail "the push job's GITHUB_TOKEN permissions (it reads only; the App's token writes, so the push itself starts release.yml: no dispatch)"
+  && ! grep '^push:' "$T/jobs" | grep -Eq '^push:       (contents|actions): write$' || fail "the push job's GITHUB_TOKEN permissions (it reads only; the App's token writes, so the push itself starts release.yml: no dispatch)"
 grep -qx 'push:         uses: actions/create-github-app-token@v3' "$T/jobs" \
   && grep -qx 'push:           client-id: ${{ vars.PINS_BOT_CLIENT_ID }}' "$T/jobs" \
   && grep -qx 'push:           private-key: ${{ secrets.PINS_BOT_PRIVATE_KEY }}' "$T/jobs" \

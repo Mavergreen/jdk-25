@@ -26,11 +26,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ver:
+  version-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.ver.outputs.full }}
       publish: ${{ steps.ver.outputs.release }}
+      mode: ${{ steps.ver.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -46,10 +48,9 @@ jobs:
           effective_local_release="$LOCAL_RELEASE"
           [ "$RECONCILE" = true ] && effective_local_release=true
           mode="$(LOCAL_RELEASE="$effective_local_release" sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
-          out="$(sh build/version.sh "$mode")"
-          full="$(printf '%s\n' "$out" | sed -n 's/^FULL=//p')"
-          rel="$(printf '%s\n' "$out" | sed -n 's/^RELEASE=//p')"
-          [ -n "$full" ] || { echo "::error::version.sh gave no FULL= line: $out"; exit 1; }
+          sh build/derive-upstream-version.sh >/dev/null
+          full="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product jdk25 --mode "$mode")"
+          if git show-ref --verify --quiet "refs/tags/$full"; then rel=no; else rel=yes; fi
           [ "$GITHUB_REF_NAME" = main ] || rel=no
           # spec: shipyard SKILL.md "A release is a declared state, not an event" -- a reconcile
           #       dispatch cuts N+1, so it publishes only while no release carries this tree's state;
@@ -63,7 +64,9 @@ jobs:
               *) rel=no ;;
             esac
           fi
-          { echo "full=$full"; echo "release=$rel"; } >> "$GITHUB_OUTPUT"
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product jdk25 --version "$full" \
+            --sha "$GITHUB_SHA" --publishing "$rel" --mode "$mode"
+          { echo "full=$full"; echo "release=$rel"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
           echo "version=$full publish=$rel"
 
   source:
@@ -82,6 +85,7 @@ jobs:
         run: sh scripts/pin-source-tarballs.sh --check
 
   tests:
+    needs: version-check
     runs-on: macos-26
     timeout-minutes: 90
     steps:
@@ -100,7 +104,7 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   build:
-    needs: [ver, source]
+    needs: [version-check, source]
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -109,8 +113,8 @@ jobs:
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - name: Build out of tree
         run: echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
-      - name: Pin the version the ver job resolved
-        run: printf '%s\n' "${{ needs.ver.outputs.version }}" > VERSION
+      - name: Pin the version the version-check job resolved
+        run: printf '%s\n' "${{ needs.version-check.outputs.version }}" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
       - name: Cross-build the x86_64 Mac OS X 10.9 JDK image and its jtreg test natives
@@ -159,20 +163,32 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   package:
-    needs: [ver, build]
-    runs-on: macos-26
+    needs: [version-check, build]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      V: ${{ needs.ver.outputs.version }}
+      V: ${{ needs.version-check.outputs.version }}
+      CMAKE: /usr/bin/cmake
+      MAVERGREEN_CLANG22_CACHE: ${{ runner.temp }}/mm-build/jdk-25/clang22
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
       - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Pinned LLVM readers for the Mach-O package checks
+        run: |
+          set -eu
+          cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
+          {
+            echo "LIPO=$cl/bin/llvm-lipo"
+            echo "OTOOL=$cl/bin/llvm-otool"
+            echo "NM=$cl/bin/llvm-nm"
+            echo "STRINGS=$cl/bin/llvm-strings"
+          } >> "$GITHUB_ENV"
       - name: Build out of tree
         run: |
           echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
           echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
-      - name: Pin the version the ver job resolved
+      - name: Pin the version the version-check job resolved
         run: printf '%s\n' "$V" > VERSION
       - name: Record the pre-package tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
@@ -190,7 +206,7 @@ jobs:
           set -eu
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; export SOURCE_DATE_EPOCH
           sh build/package-pkg.sh --updater-app "$MAVERICKS_BUILD_ROOT/jdk25-updater.app" --version "$V" --out "$DIST"
-      - name: The real pkg, expanded and read on this arm64 Mac (its postinstall runs on 10.9, in vm-test)
+      - name: The real pkg, expanded and read on Linux (the target installer checks remain on macOS and 10.9)
         run: JDK_PACKAGE_REAL=1 JDK_UPDATER_APP="$MAVERICKS_BUILD_ROOT/jdk25-updater.app" sh tests/package-manifest-test.sh
       - name: Release notes
         run: |
@@ -203,7 +219,7 @@ jobs:
           digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
           sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file "$DIST/RELEASE_NOTES.md" --digest "$digest"
       - name: Sign the pkg and write its feed
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -215,7 +231,7 @@ jobs:
             --pkg-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/$V/jdk-$V.pkg" \
             --notes-file "$DIST/RELEASE_NOTES.md" --pkg "$DIST/jdk-$V.pkg" --min-os 10.9.5
       - name: Unsigned stand-in feed (never published)
-        if: needs.ver.outputs.publish != 'yes'
+        if: needs.version-check.outputs.publish != 'yes'
         run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$DIST" "$V"
       - name: Artifact conformance
         run: |
@@ -223,7 +239,7 @@ jobs:
           facts="$(sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$DIST" "$V")"
           printf '%s\n' "$facts" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
       - name: The feed is an upgrade on this line
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         run: sh "$SHIPYARD_SCRIPTS/assert_appcast_upgradeable.sh" --appcast "$DIST/jdk25.xml" --version "$V" --upstream-glob '25.*'
       - uses: actions/upload-artifact@v7
         with:
@@ -241,7 +257,7 @@ jobs:
   #       -conc:2 on 4 cores; one guest per root keeps each inside its timeout, which leaves the jdk root
   #       about 2 hours for boot, the workspace copy and an emulated guest running slower than the box
   vm-test:
-    needs: [ver, build, package]
+    needs: [version-check, build, package]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
@@ -274,7 +290,7 @@ jobs:
       - name: Install the pkg on Mac OS X 10.9, smoke it, and run the ${{ matrix.root }} jtreg subset against the installed JDK
         uses: Mavergreen/mavericks-vm@v1
         env:
-          JDK_VERSION: ${{ needs.ver.outputs.version }}
+          JDK_VERSION: ${{ needs.version-check.outputs.version }}
           JTREG_ROOTS: ${{ matrix.root }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
@@ -311,31 +327,31 @@ jobs:
           retention-days: 14
 
   scan:
-    needs: [ver, package]
-    if: always() && needs.ver.outputs.publish == 'yes'
+    needs: [version-check, package]
+    if: always() && needs.version-check.outputs.publish == 'yes'
     permissions: { actions: read, contents: read }
     uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1
     with: { artifact: mavergreen-jdk-25 }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [ver, source, tests, build, package, vm-test, scan]
-    if: needs.ver.outputs.publish == 'yes'
+    needs: [version-check, source, tests, build, package, vm-test, scan]
+    if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}", artifact: mavergreen-jdk-25 }
+    with: { product: jdk25, version: "${{ needs.version-check.outputs.version }}", release-mode: "${{ needs.version-check.outputs.mode }}", artifact: mavergreen-jdk-25 }
 
   retry:
-    needs: [ver, publish]
+    needs: [version-check, publish]
     if: always() && needs.publish.result == 'failure'
     permissions: { contents: read, actions: write }
     uses: Mavergreen/shipyard/.github/workflows/retry-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}" }
+    with: { version: "${{ needs.version-check.outputs.version }}" }
 
   required:
     name: required (release)
     if: always()
-    needs: [ver, source, tests, build, package, vm-test, scan, publish, retry]
+    needs: [version-check, source, tests, build, package, vm-test, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic
+# platform: macOS-only -- executes the pinned macOS boot JDK or the installed Mavericks JDK
 # usage: sh tests/boot-jdk-test.sh
 #   jdk_boot_jdk prints a JDK home whose bin/java -version exits 0 and reports 25. The pinned boot
 #   JDK is a Temurin aarch64 build, so it runs only on arm64 macOS 11+; and on Mac OS X 10.9 only

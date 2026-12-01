@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: host-agnostic
+# platform: macOS-only -- executes the target JDK only when the Mac runs its architecture natively
 # usage: JDK_HOME=<dir> sh tests/smoke-runtime.sh [--network]
 #   Compiles and runs tests/java/LegacySmoke.java with JDK_HOME's own javac and java, then runs jshell,
 #   jlink and --version over JDK_HOME/bin. Exit 0 when every check passes, 1 naming each failed check
