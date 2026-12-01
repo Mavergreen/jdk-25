@@ -169,7 +169,6 @@ jobs:
     env:
       V: ${{ needs.version-check.outputs.version }}
       CMAKE: /usr/bin/cmake
-      MAVERGREEN_CLANG22_CACHE: ${{ runner.temp }}/mm-build/jdk-25/clang22
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -177,6 +176,9 @@ jobs:
       - name: Pinned LLVM readers for the Mach-O package checks
         run: |
           set -eu
+          MAVERGREEN_CLANG22_CACHE="$RUNNER_TEMP/mm-build/jdk-25/clang22"
+          export MAVERGREEN_CLANG22_CACHE
+          echo "MAVERGREEN_CLANG22_CACHE=$MAVERGREEN_CLANG22_CACHE" >> "$GITHUB_ENV"
           cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
           {
             echo "LIPO=$cl/bin/llvm-lipo"
