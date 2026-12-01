@@ -104,7 +104,8 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   build:
-    needs: [version-check, source]
+    # spec: INGREDIENTS.md "Conformance deviations" macos-runner:release.yml:build -- native fixtures gate the source build.
+    needs: [version-check, source, tests]
     runs-on: macos-26
     timeout-minutes: 120
     steps:
