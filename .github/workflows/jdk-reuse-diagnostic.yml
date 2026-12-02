@@ -1,0 +1,181 @@
+# Temporary diagnostic only: NEVER merge into a production template.
+name: TEMPORARY JDK PR6 artifact reuse (never merge)
+'on':
+  push:
+    branches:
+    - diagnostic/jdk-pr6-reuse
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jdk-pr6-artifact-reuse
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      V: 25.0.5.1-mavericks.1
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Verify immutable native inputs and the restricted candidate delta
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 diagnostics/jdk-reuse/verify.py --out "$RUNNER_TEMP/reused"
+    - uses: Mavergreen/shipyard/.github/actions/install@ad0f826ad5205a7c34e02933060288c711c6732d
+    - name: Pinned LLVM readers for the Mach-O package checks
+      run: |
+        set -eu
+        MAVERGREEN_CLANG22_CACHE="$RUNNER_TEMP/mm-build/jdk-25/clang22"
+        export MAVERGREEN_CLANG22_CACHE
+        echo "MAVERGREEN_CLANG22_CACHE=$MAVERGREEN_CLANG22_CACHE" >> "$GITHUB_ENV"
+        cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
+        {
+          echo "LIPO=$cl/bin/llvm-lipo"
+          echo "OTOOL=$cl/bin/llvm-otool"
+          echo "NM=$cl/bin/llvm-nm"
+          echo "STRINGS=$cl/bin/llvm-strings"
+        } >> "$GITHUB_ENV"
+    - name: Build out of tree
+      run: |
+        echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
+        echo "DIST=$RUNNER_TEMP/dist" >> "$GITHUB_ENV"
+    - name: Pin the version the version-check job resolved
+      run: printf '%s\n' "$V" > VERSION
+    - name: Record the pre-package tree
+      run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+    - name: Use the verified original image without rebuilding
+      run: |-
+        mkdir -p "$RUNNER_TEMP/in"
+        cp "$RUNNER_TEMP/reused/image/image.tar.gz" "$RUNNER_TEMP/in/image.tar.gz"
+    - name: Unpack the image where build-jdk.sh leaves it
+      run: |
+        set -eu
+        mkdir -p "$MAVERICKS_BUILD_ROOT/jdk-25"
+        tar -xzf "$RUNNER_TEMP/in/image.tar.gz" -C "$MAVERICKS_BUILD_ROOT/jdk-25"
+    - name: Build the x86_64 Sparkle updater
+      run: sh build/build-updater.sh --out "$MAVERICKS_BUILD_ROOT/jdk25-updater.app"
+    - name: Package
+      run: |
+        set -eu
+        SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; export SOURCE_DATE_EPOCH
+        sh build/package-pkg.sh --updater-app "$MAVERICKS_BUILD_ROOT/jdk25-updater.app" --version "$V" --out "$DIST"
+    - name: The real pkg, expanded and read on Linux (the target installer checks remain on macOS and 10.9)
+      run: JDK_PACKAGE_REAL=1 JDK_UPDATER_APP="$MAVERICKS_BUILD_ROOT/jdk25-updater.app" sh tests/package-manifest-test.sh
+    - name: Release notes
+      run: |
+        set -eu
+        sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$V" --version "$V" --product JDK \
+          --min-os 10.9.5 --out "$DIST/RELEASE_NOTES.md"
+    - name: Record the declared state in the notes
+      run: |
+        set -eu
+        digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
+        sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file "$DIST/RELEASE_NOTES.md" --digest "$digest"
+    - name: Unsigned stand-in feed (never published)
+      run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$DIST" "$V"
+    - name: Artifact conformance
+      run: |
+        set -eu
+        facts="$(sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$DIST" "$V")"
+        printf '%s\n' "$facts" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: mavergreen-jdk-25
+        path: |
+          ${{ runner.temp }}/dist/*.pkg
+          ${{ runner.temp }}/dist/build-info-*.txt
+          ${{ runner.temp }}/dist/*.xml
+          ${{ runner.temp }}/dist/RELEASE_NOTES.md
+    - name: The packaging must not have written into the source tree
+      run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+    - name: Preserve the verified original guest inputs
+      uses: actions/upload-artifact@v7
+      with:
+        name: verified-test-inputs
+        path: |-
+          ${{ runner.temp }}/reused/test-natives
+          ${{ runner.temp }}/reused/jtreg
+        retention-days: 7
+    - name: Preserve immutable native provenance
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: native-input-provenance
+        path: ${{ runner.temp }}/reused/provenance.json
+        retention-days: 14
+  vm-test:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        root:
+        - hotspot
+        - jdk
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: Mavergreen/shipyard/.github/actions/install@ad0f826ad5205a7c34e02933060288c711c6732d
+    - uses: actions/download-artifact@v8
+      with:
+        name: mavergreen-jdk-25
+        path: dist
+    - uses: actions/download-artifact@v8
+      with:
+        name: verified-test-inputs
+        path: ${{ runner.temp }}/in
+    - name: Bring the test natives, the pinned jtreg and the pinned source's tests into the workspace the guest
+        gets
+      run: |
+        set -eu
+        tar -xzf "$RUNNER_TEMP/in/test-natives/test-natives.tar.gz"
+        mkdir jtreg && tar -xzf "$RUNNER_TEMP/in/jtreg/jtreg.tar.gz" -C jtreg
+        sh build/fetch-jdk.sh jtreg-src
+        ls dist test-natives jtreg
+    - name: Fetch the pinned previous release's pkg for smoke-mavericks' upgrade leg
+      run: sh scripts/fetch-previous-release.sh dist/previous
+    - name: Install the pkg on Mac OS X 10.9, smoke it, and run the ${{ matrix.root }} jtreg subset against the
+        installed JDK
+      uses: Mavergreen/mavericks-vm@v1
+      env:
+        JDK_VERSION: 25.0.5.1-mavericks.1
+        JTREG_ROOTS: ${{ matrix.root }}
+      with:
+        image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+        envs: JDK_VERSION JTREG_ROOTS
+        cpu: '4'
+        mem: '8192'
+        run: |
+          sw_vers
+          s=0
+          sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; s=1; }
+          if [ "$s" -eq 0 ]; then
+            SMOKE_OUT="$PWD" sh tests/smoke-mavericks.sh "dist/jdk-$JDK_VERSION.pkg" || s=$?
+            [ "$s" -eq 0 ] || { echo "tests/smoke-mavericks.sh exited $s (77, a skip, is a failure here)"; s=1; }
+          fi
+          if [ "$s" -eq 0 ]; then
+            JTREG_HOME="$PWD/jtreg" JTREG_SRC="$PWD/jtreg-src" JTREG_WORK="$PWD/jtreg-work" JTREG_CONC=2 \
+              JTREG_NATIVEPATH="$PWD/test-natives" JTREG_ROOTS="$JTREG_ROOTS" \
+              sh tests/jtreg.sh /usr/local/mavergreen/jdk25 tests/known-failures/x86_64-10.9.txt || s=$?
+          fi
+          # platform: mavericks-vm's copyback (true by default) copies the whole workspace back from the guest; the source is about 1 GB and none of it is a result
+          rm -rf jtreg-src
+          exit "$s"
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: vm-test-${{ matrix.root }}-logs
+        path: |
+          integration-probe.log
+          jtreg-work/*/jtreg.log
+          jtreg-work/*/report
+        retention-days: 14
