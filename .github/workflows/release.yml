@@ -169,7 +169,6 @@ jobs:
     timeout-minutes: 60
     env:
       V: ${{ needs.version-check.outputs.version }}
-      CMAKE: /usr/bin/cmake
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
