@@ -29,7 +29,9 @@ class VerifyTest(unittest.TestCase):
         expected["needs"] = "package"
         for step in expected["steps"]:
             if step.get("uses", "").startswith("Mavergreen/shipyard/.github/actions/install@"):
-                step["uses"] = "Mavergreen/shipyard/.github/actions/install@ad0f826ad5205a7c34e02933060288c711c6732d"
+                step["uses"] = "Mavergreen/shipyard/.github/actions/install@v1.0.1005"
+            if step.get("uses", "").startswith("Mavergreen/mavericks-vm@"):
+                step["uses"] = "Mavergreen/mavericks-vm@v1.0.111"
             if "pattern" in step.get("with", {}):
                 step["with"] = {"name": "verified-test-inputs", "path": "${{ runner.temp }}/in"}
             if "JDK_VERSION" in step.get("env", {}):
@@ -37,6 +39,7 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(jobs["vm-test"], expected)
         old_steps = original["package"]["steps"]
         new_steps = jobs["package"]["steps"]
+        self.assertIn({"uses": "Mavergreen/shipyard/.github/actions/install@v1.0.1005"}, new_steps)
         for step in old_steps:
             if "run" not in step or step.get("name") in ["Sign the pkg and write its feed", "The feed is an upgrade on this line"]:
                 continue
