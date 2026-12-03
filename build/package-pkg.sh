@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- stevedore and productbuild, through shipyard's build_component_pkg.sh and set_install_floor.sh
+# platform: host-agnostic -- Stevedore builds and reads the package without executing the target JDK
 #   usage: build/package-pkg.sh --updater-app APP --version V [--out DIR]
 #          Packages the image build/build-jdk.sh left in $(jdk_build_root)/image, or JDK_IMAGE, with
 #          its build-info.txt ($(jdk_build_root)/build-info.txt, or JDK_BUILD_INFO), and APP
@@ -52,7 +52,8 @@ case "$jrv" in
   *"-${V#"$jv"-}") ;;
   *) die "--version $V is not the image's build: its JAVA_RUNTIME_VERSION is ${jrv:-(unknown)}" ;;
 esac
-updv="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)" \
+STEVEDORE="$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")" || die "the pinned Stevedore could not be fetched"
+updv="$("$STEVEDORE" plist get "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)" \
   || die "$app has no Contents/Info.plist with a CFBundleShortVersionString"
 [ "$updv" = "$V" ] || die "$app is version $updv, not $V"
 
@@ -67,7 +68,7 @@ COPYFILE_DISABLE=1 cp -Rp "$img" "$dest"
 printf '%s\n' "Java and OpenJDK are trademarks or registered trademarks of Oracle and/or its affiliates." \
   > "$dest/legal/TRADEMARKS.txt"
 sed -e "s/@UPSTREAM@/$jv/g" -e "s/@VERSION@/$V/g" "$here/jdk-bundle-Info.plist.in" > "$root/$jdkdir/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :JavaVM:JVMVersion' "$root/$jdkdir/Contents/Info.plist" > /dev/null \
+"$STEVEDORE" plist get "$root/$jdkdir/Contents/Info.plist" JavaVM:JVMVersion > /dev/null \
   || die "the .jdk bundle's Info.plist is not a plist"
 # platform: /usr/libexec/java_home on 10.9 finds a JDK only as a bundle in JavaVirtualMachines, and
 #           resolves its Contents/Home; the image stays in the family prefix.

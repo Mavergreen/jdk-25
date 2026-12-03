@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- build/package-pkg.sh runs stevedore and productbuild, and PlistBuddy reads what it made
+# platform: host-agnostic -- Stevedore reads the package; postinstall executes shell stand-ins, never the target JDK
 #   usage: [JDK_PACKAGE_REAL=1 [JDK_UPDATER_APP=APP]] tests/package-manifest-test.sh
 #          Packages a tiny stand-in image with build/package-pkg.sh, expands the pkg with stevedore and
 #          runs its postinstall against a scratch volume: the components, Distribution, payload, manifest,
@@ -28,7 +28,7 @@ mkdir -p "$(jdk_build_root)"
 t="$(mktemp -d "$(jdk_build_root)/package-test.XXXXXX")"
 trap 'rm -rf "$t"' EXIT
 fail() { echo "FAIL $*"; exit 1; }
-PB=/usr/libexec/PlistBuddy
+plist() { "$STEVEDORE" plist get "$1" "$2"; }
 
 printf '\317\372\355\376\007\000\000\001\003\000\000\000\002\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$t/x86_64-header"
 
@@ -72,7 +72,8 @@ expand() {
   "$STEVEDORE" expand "$1" "$t/x" > /dev/null || fail "stevedore could not expand $1"
   mkdir -p "$t/root" "$t/scripts"
   for c in "$t/x"/*.pkg; do
-    tar -xf "$c/Payload" -C "$t/root" || fail "could not read $c/Payload"
+    cid="$(sed -n 's/.*<pkg-info[^>]* identifier="\([^"]*\)".*/\1/p' "$c/PackageInfo")"
+    sh "$SHIPYARD_SCRIPTS/pkg_read.sh" payload "$c" "$cid" "$t/root" || fail "could not read $c/Payload"
   done
   for c in "$t/x"/*.pkg; do
     if [ "$(sed -n 's/.*<pkg-info[^>]* identifier="\([^"]*\)".*/\1/p' "$c/PackageInfo")" = "$id" ]; then
@@ -102,14 +103,14 @@ check_pkg() {
     || fail "the .jdk bundle holds more than Contents/Info.plist, Contents/Home and Contents/MacOS/libjli.dylib: $(find "$t/root/$jdkdir")"
 
   m="$t/root$prefix/mavergreen.plist"
-  [ "$("$PB" -c 'Print :identifier' "$m")" = "$id" ] || fail "manifest identifier is not $id"
-  [ "$("$PB" -c 'Print :product' "$m")" = "$short" ] || fail "manifest product is not $short"
-  [ "$("$PB" -c 'Print :group' "$m")" = jdk ] || fail "manifest group is not jdk"
-  [ "$("$PB" -c 'Print :line' "$m")" = 25 ] || fail "manifest line is not 25"
-  [ "$("$PB" -c 'Print :version' "$m")" = "$V" ] || fail "manifest version is not $V"
-  [ "$("$PB" -c 'Print :appcast' "$m")" = "$feed" ] || fail "manifest appcast is not $feed"
+  [ "$(plist "$m" "identifier")" = "$id" ] || fail "manifest identifier is not $id"
+  [ "$(plist "$m" "product")" = "$short" ] || fail "manifest product is not $short"
+  [ "$(plist "$m" "group")" = jdk ] || fail "manifest group is not jdk"
+  [ "$(plist "$m" "line")" = 25 ] || fail "manifest line is not 25"
+  [ "$(plist "$m" "version")" = "$V" ] || fail "manifest version is not $V"
+  [ "$(plist "$m" "appcast")" = "$feed" ] || fail "manifest appcast is not $feed"
   i=0; : > "$t/outside"
-  while o="$("$PB" -c "Print :outside:$i" "$m" 2>/dev/null)"; do echo "$o" >> "$t/outside"; i=$((i + 1)); done
+  while o="$(plist "$m" "outside:$i" 2>/dev/null)"; do echo "$o" >> "$t/outside"; i=$((i + 1)); done
   # spec: PORT.md ruling R41 -- shipyard's render-manifest.sh
   #       folds a .jdk like an .app, so preinstall and uninstall clear the bundle whole.
   printf '%s\n' "Library/Application Support/Mavergreen/$short-updater.app" "Library/LaunchAgents/$label.plist" \
@@ -124,16 +125,22 @@ check_pkg() {
   [ -s "$t/legend" ] || fail "no file in $prefix/legal/ carries the trademark legend verbatim"
 
   ip="$t/root/$jdkdir/Contents/Info.plist"
-  [ "$("$PB" -c 'Print :CFBundleIdentifier' "$ip")" = dev.mavergreen.jdk.jdk25.jdk ] || fail "the .jdk's CFBundleIdentifier is not dev.mavergreen.jdk.jdk25.jdk"
-  [ "$("$PB" -c 'Print :CFBundleName' "$ip")" = "Mavericks JDK 25" ] || fail "the .jdk's CFBundleName is not Mavericks JDK 25"
-  [ "$("$PB" -c 'Print :JavaVM:JVMVersion' "$ip")" = "$up" ] || fail "JVMVersion is not $up"
-  [ "$("$PB" -c 'Print :JavaVM:JVMPlatformVersion' "$ip")" = 25 ] || fail "JVMPlatformVersion is not 25"
-  [ "$("$PB" -c 'Print :JavaVM:JVMVendor' "$ip")" = Mavergreen ] || fail "JVMVendor is not Mavergreen"
-  [ "$("$PB" -c 'Print :JavaVM:JVMMinimumSystemVersion' "$ip")" = 10.9 ] || fail "JVMMinimumSystemVersion is not 10.9"
-  caps="$("$PB" -c 'Print :JavaVM:JVMCapabilities' "$ip" | sed -n 's/^ *\([A-Za-z]*\)$/\1/p' | tr '\n' ' ')"
-  [ "$caps" = "CommandLine JNI BundledApp " ] || fail "JVMCapabilities are '$caps', not CommandLine JNI BundledApp"
+  [ "$(plist "$ip" "CFBundleIdentifier")" = dev.mavergreen.jdk.jdk25.jdk ] || fail "the .jdk's CFBundleIdentifier is not dev.mavergreen.jdk.jdk25.jdk"
+  [ "$(plist "$ip" "CFBundleName")" = "Mavericks JDK 25" ] || fail "the .jdk's CFBundleName is not Mavericks JDK 25"
+  [ "$(plist "$ip" "JavaVM:JVMVersion")" = "$up" ] || fail "JVMVersion is not $up"
+  [ "$(plist "$ip" "JavaVM:JVMPlatformVersion")" = 25 ] || fail "JVMPlatformVersion is not 25"
+  [ "$(plist "$ip" "JavaVM:JVMVendor")" = Mavergreen ] || fail "JVMVendor is not Mavergreen"
+  [ "$(plist "$ip" "JavaVM:JVMMinimumSystemVersion")" = 10.9 ] || fail "JVMMinimumSystemVersion is not 10.9"
+  i=0
+  for cap in CommandLine JNI BundledApp; do
+    [ "$(plist "$ip" "JavaVM:JVMCapabilities:$i")" = "$cap" ] || fail "JVMCapabilities[$i] is not $cap"
+    i=$((i + 1))
+  done
+  if plist "$ip" "JavaVM:JVMCapabilities:$i" >/dev/null 2>&1; then
+    fail "JVMCapabilities has an unexpected fourth capability"
+  fi
   [ "$(readlink "$t/root/$jdkdir/Contents/Home")" = "$prefix" ] || fail "Contents/Home links to $(readlink "$t/root/$jdkdir/Contents/Home"), not $prefix"
-  [ "$("$PB" -c 'Print :CFBundleExecutable' "$ip")" = libjli.dylib ] || fail "the .jdk's CFBundleExecutable is not libjli.dylib"
+  [ "$(plist "$ip" "CFBundleExecutable")" = libjli.dylib ] || fail "the .jdk's CFBundleExecutable is not libjli.dylib"
   jli="$(readlink "$t/root/$jdkdir/Contents/MacOS/libjli.dylib")" || fail "the .jdk has no Contents/MacOS/libjli.dylib link"
   case "$jli" in
     ../Home/*) [ -f "$t/root$(readlink "$t/root/$jdkdir/Contents/Home")/${jli#../Home/}" ] \
@@ -146,7 +153,7 @@ check_pkg() {
 }
 
 run_postinstall() {
-  PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/postinstall" "$1" / "$t/root" > "$t/post.out" 2>&1
+  STEVEDORE="$STEVEDORE" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/postinstall" "$1" / "$t/root" > "$t/post.out" 2>&1
 }
 
 mkdir -p "$t/img" "$t/upd" "$t/out"
@@ -212,11 +219,18 @@ run_postinstall "$pkg" || fail "postinstall failed when -Xshare:dump did: $(cat 
 grep -q "^$short: WARNING: bin/java -Xshare:dump failed (exit 1)" "$t/post.out" \
   || fail "a failed -Xshare:dump is not logged: $(cat "$t/post.out")"
 grep -q "Error occurred during initialization of VM" "$t/post.out" || fail "the log does not carry java's own error: $(cat "$t/post.out")"
-mkdir -p "$t/root/$jdkdir/Contents/MacOS"; : > "$t/root/$jdkdir/Contents/MacOS/stale"
-PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/preinstall" "$pkg" / "$t/root" > "$t/pre.out" 2>&1 \
-  || fail "preinstall failed over an installed version: $(cat "$t/pre.out")"
-[ ! -e "$t/root/$jdkdir" ] || fail "an upgrade's preinstall left the installed .jdk bundle: $(find "$t/root/$jdkdir")"
-echo "PASS tiny image: base then $id, x86_64, the 10.9.5 floor; the payload is $prefix, the .jdk bundle and the updater; the manifest, the .jdk's Info.plist, Home and libjli link, the legend, java-25 and javac-25; build-info; CDS written by the postinstall, and its failure logged, not fatal; an upgrade clears the installed .jdk whole"
+# platform: the generated target preinstall deliberately uses the installing Mac's PlistBuddy.
+#           The existing macOS tests job retains this assertion; Linux exercises the package and
+#           portable postinstall fixture above without pretending to run that target-only reader.
+upgrade_check="not run here: target preinstall cleanup (retained in the macOS tests job)"
+if [ -x /usr/libexec/PlistBuddy ]; then
+  mkdir -p "$t/root/$jdkdir/Contents/MacOS"; : > "$t/root/$jdkdir/Contents/MacOS/stale"
+  STEVEDORE="$STEVEDORE" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/preinstall" "$pkg" / "$t/root" > "$t/pre.out" 2>&1 \
+    || fail "preinstall failed over an installed version: $(cat "$t/pre.out")"
+  [ ! -e "$t/root/$jdkdir" ] || fail "an upgrade's preinstall left the installed .jdk bundle: $(find "$t/root/$jdkdir")"
+  upgrade_check="an upgrade clears the installed .jdk whole"
+fi
+echo "PASS tiny image: base then $id, x86_64, the 10.9.5 floor; the payload is $prefix, the .jdk bundle and the updater; the manifest, the .jdk's Info.plist, Home and libjli link, the legend, java-25 and javac-25; build-info; CDS written by the postinstall, and its failure logged, not fatal; $upgrade_check"
 
 if [ "${JDK_PACKAGE_REAL:-}" != 1 ]; then
   echo "PASS: package (ran: tiny image; not run here: the real image, which needs JDK_PACKAGE_REAL=1)"
@@ -228,7 +242,7 @@ if [ -z "$app" ]; then
   app="$t/real-upd/$short-updater.app"
   sh "$MAVERICKS_ROOT/build/build-updater.sh" --out "$app" > "$t/o" 2>&1 || fail "build-updater failed: $(cat "$t/o")"
 fi
-V="$("$PB" -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+V="$(plist "$app/Contents/Info.plist" "CFBundleShortVersionString")"
 mkdir -p "$t/dist"
 sh "$package" --updater-app "$app" --version "$V" --out "$t/dist" > "$t/o" 2>&1 \
   || fail "package-pkg failed on the real image: $(cat "$t/o")"
