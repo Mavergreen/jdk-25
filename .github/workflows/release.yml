@@ -84,9 +84,10 @@ jobs:
       - name: The pinned tarball is the pinned commit's tree, file for file, and its SHA-256 is TARBALL_SHA256
         run: sh scripts/pin-source-tarballs.sh --check
 
+  # spec: PORT.md ruling R67 -- the image cross-builds on Linux, and only the 10.9 guest runs it
   tests:
     needs: version-check
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -104,10 +105,12 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   build:
-    # spec: INGREDIENTS.md "Conformance deviations" macos-runner:release.yml:build -- native fixtures gate the source build.
+    # spec: PORT.md ruling R67 -- the repo's tests, its native fixtures among them, gate the long build
     needs: [version-check, source, tests]
-    runs-on: macos-26
-    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    # platform: the Linux build JDK and the cross build took 35 minutes together on 6 cores (PORT.md
+    #           ruling R67); ubuntu-latest has 4
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -118,6 +121,10 @@ jobs:
         run: printf '%s\n' "${{ needs.version-check.outputs.version }}" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+      # spec: PORT.md ruling R67 -- the Linux build JDK's configure requires these headers, though its
+      #       modules (java.base, jdk.compiler, jdk.jlink, jdk.jdeps) use none of them
+      - name: Headers the Linux build JDK's configure requires
+        run: sudo apt-get install -y -q libasound2-dev libcups2-dev libfontconfig1-dev
       - name: Cross-build the x86_64 Mac OS X 10.9 JDK image and its jtreg test natives
         run: sh build/build-jdk.sh
       - name: The image's static checks (its runtime half runs on the installed JDK, in vm-test's 10.9 guest)
@@ -130,7 +137,7 @@ jobs:
             || { echo "::error::wanted the static checks to pass and the runtime half to skip (exit 77), got exit $rc"; exit 1; }
       - name: No Mach-O in the image or its jmods links or needs Metal, and the compat guard passes, selectors included
         run: JDK_BUILD=1 sh tests/no-metal-test.sh
-      - name: No step or script of a macOS job runs x86_64 code, which this runner would translate with Rosetta (PORT.md ruling R18)
+      - name: No script runs x86_64 code where an arm64 Mac would translate it with Rosetta (PORT.md ruling R18)
         run: sh tests/rosetta-free-test.sh
       # platform: archive.apache.org, which serves jtreg's Ant, answers GitHub's runners only now and then;
       #           a warm cache needs no network, and shipyard_fetch_verified checks each file's pinned
@@ -208,7 +215,7 @@ jobs:
           set -eu
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; export SOURCE_DATE_EPOCH
           sh build/package-pkg.sh --updater-app "$MAVERICKS_BUILD_ROOT/jdk25-updater.app" --version "$V" --out "$DIST"
-      - name: The real pkg, expanded and read on Linux (the target installer checks remain on macOS and 10.9)
+      - name: The real pkg, expanded and read on Linux (its preinstall and postinstall run on 10.9, in vm-test)
         run: JDK_PACKAGE_REAL=1 JDK_UPDATER_APP="$MAVERICKS_BUILD_ROOT/jdk25-updater.app" sh tests/package-manifest-test.sh
       - name: Release notes
         run: |
