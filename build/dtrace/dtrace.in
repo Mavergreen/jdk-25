@@ -1,0 +1,25 @@
+#!/bin/sh
+# platform: host-agnostic
+#   usage: dtrace -h -o OUT -s DIR/NAME.h.d
+#          The dtrace configure finds on Linux (build/toolchain.sh's jdk_host_tools writes it, with
+#          @HEADERS@ naming build/dtrace): Apple's dtrace has no Linux build, and a macosx target's
+#          hotspot needs only the headers dtrace -h makes (make/hotspot/gensrc/GensrcDtrace.gmk),
+#          so it copies @HEADERS@/NAME.h, which scripts/gen-dtrace-headers.sh made with Mac OS X
+#          10.9's own dtrace, to OUT. build/build-jdk.sh has already held the source's .d files to
+#          build/dtrace/sources.sha256 (jdk_dtrace_check). Any other call is refused.
+#          Regenerate the headers on Mac OS X 10.9: sh scripts/gen-dtrace-headers.sh
+out=; in=; h=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h) h=1 ;;
+    -o) out="${2:-}"; shift ;;
+    -s) in="${2:-}"; shift ;;
+    *) echo "dtrace: the Linux stand-in makes headers only (-h -o OUT -s FILE); called with $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+[ "$h" = 1 ] && [ -n "$out" ] && [ -n "$in" ] || { echo "dtrace: the Linux stand-in needs -h -o OUT -s FILE" >&2; exit 1; }
+n="$(basename "$in")"
+case "$n" in *.h.d) n="${n%.h.d}" ;; *.d) n="${n%.d}" ;; *) echo "dtrace: $in is not a .d file" >&2; exit 1 ;; esac
+[ -f "@HEADERS@/$n.h" ] || { echo "dtrace: no committed @HEADERS@/$n.h for $in; run sh scripts/gen-dtrace-headers.sh on Mac OS X 10.9" >&2; exit 1; }
+cp "@HEADERS@/$n.h" "$out"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- jdk_autoconf builds GNU m4 with /usr/bin/clang, the host compiler build-jdk.sh's BUILD_CC names
+# platform: host-agnostic
 # usage: sh tests/autoconf-test.sh
 #   build/toolchain.sh's jdk_autoconf builds the GNU autoconf components/autoconf/version pins, on the GNU
 #   m4 components/m4/version pins, into the build root, and prints the autoconf that build-jdk.sh hands
@@ -14,8 +14,13 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
 fail() { echo "FAIL $*"; exit 1; }
-[ -x /usr/bin/clang ] || { echo "SKIP autoconf: no /usr/bin/clang"; exit 77; }
 PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+# platform: jdk_autoconf builds with the host's compiler: /usr/bin/clang on a Mac (the Command Line Tools
+#           on Mac OS X 10.9), cc on Linux
+case "$(uname -s)" in
+  Darwin) [ -x /usr/bin/clang ] || { echo "SKIP autoconf: no /usr/bin/clang"; exit 77; } ;;
+  *) command -v cc > /dev/null || fail "no cc to build GNU m4 and autoconf with" ;;
+esac
 unset M4 AUTOCONF AUTOM4TE || :
 . "$MAVERICKS_ROOT/build/toolchain.sh"
 acv="$(sed -n 's/^VERSION=//p' "$MAVERICKS_ROOT/components/autoconf/version")"

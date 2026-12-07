@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- reads Mach-O with otool and nm, and runs shipyard's compat guard; executes nothing of the image
+# platform: host-agnostic
 #   usage: sh tests/no-metal-test.sh IMAGE
 #          JDK_BUILD=1 sh tests/no-metal-test.sh    (the image build/build-jdk.sh left in $(jdk_build_root)/image)
 #          Java2D on 10.9 is OpenGL only (patches/0002, 0015 and 0021). Over every Mach-O in IMAGE and in its
@@ -8,7 +8,7 @@
 #            no undefined symbol is a Metal, MetalKit, MetalPerformanceShaders or CAMetalLayer class;
 #            lib/shaders.metallib is absent;
 #            the compat guard passes, selectors included (build/toolchain.sh's jdk_compat_guard).
-#          Runs on any Mac, the 10.9 box included. Exits 77 when given no IMAGE and JDK_BUILD is not 1
+#          Runs on any Mac, the 10.9 box included, and on Linux. Exits 77 when given no IMAGE and JDK_BUILD is not 1
 #          (run-repo-tests runs it bare), 2 on bad usage.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,8 +18,11 @@ fail() { echo "FAIL $*" >&2; exit 1; }
 if [ "$#" -eq 0 ] && [ "${JDK_BUILD:-}" != 1 ]; then
   echo "SKIP no-metal: no image given (sh $0 IMAGE, or JDK_BUILD=1 after sh build/build-jdk.sh)"; exit 77
 fi
-[ "$(uname -s)" = Darwin ] || { echo "SKIP no-metal: needs macOS's otool and nm"; exit 77; }
 . "$MAVERICKS_ROOT/build/toolchain.sh"
+# platform: off a Mac, jdk_toolchain points OTOOL and NM at clang22's llvm-otool and llvm-nm, which read
+#           Mach-O; on a Mac otool and nm are Apple's, or clang22's where jdk_toolchain set them
+if [ "$(uname -s)" != Darwin ]; then jdk_toolchain > /dev/null 2>&1 || fail "jdk_toolchain failed"; fi
+: "${OTOOL:=otool}" "${NM:=nm}"
 img="${1:-$(jdk_build_root)/image}"
 [ -d "$img/jmods" ] || fail "no JDK image at $img (it has no jmods/)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/no-metal-test.XXXXXX")"
@@ -40,9 +43,9 @@ grep -q '/lib/libawt_lwawt\.dylib$' "$T/macho" || fail "no lib/libawt_lwawt.dyli
 
 : > "$T/bad"
 while IFS= read -r f; do
-  otool -L "$f" | sed 1d | grep -E '/(Metal|MetalKit|MetalPerformanceShaders)\.framework/' | awk '{ print $1 }' \
+  "$OTOOL" -L "$f" | sed 1d | grep -E '/(Metal|MetalKit|MetalPerformanceShaders)\.framework/' | awk '{ print $1 }' \
     | while IFS= read -r l; do echo "${f#"$T"/} links $l" >> "$T/bad"; done
-  nm -u "$f" 2> /dev/null | grep -E '^_OBJC_CLASS_\$_(MTL|MPS|MTK|CAMetalLayer)' \
+  "$NM" -u -j "$f" 2> /dev/null | grep -E '^_OBJC_CLASS_\$_(MTL|MPS|MTK|CAMetalLayer)' \
     | while IFS= read -r s; do echo "${f#"$T"/} needs $s" >> "$T/bad"; done
 done < "$T/macho"
 [ ! -s "$T/bad" ] || { sed 's/^/  /' "$T/bad" >&2; fail "Metal reaches $(wc -l < "$T/bad" | tr -d ' ') place(s) in $img (Metal arrived in 10.11)"; }

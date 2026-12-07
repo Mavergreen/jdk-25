@@ -38,6 +38,7 @@ what, why on 10.9, provenance and exit.
 | `patches/0024-appkit-tray-icon-nsbutton.patch` | the tray icon view is a borderless, image-only `NSButton`, not an `NSStatusBarButton` (was `patches-gui/0005`) | never |
 | `patches/0025-a11y-legacy-superclass.patch` | `CommonComponentAccessibility` subclasses `NSObject <NSAccessibility>`, not `NSAccessibilityElement` (10.10+) (was `patches-gui/0006`; ruling R61) | never |
 | `patches/0026-a11y-subrole-guards.patch` | menu-bar items and tab buttons report pre-10.12/10.13 roles (was `patches-gui/0007`) | never |
+| `patches/0027-build-supplied-link-opt-data.patch` | with `MAVERGREEN_LINK_OPT_DIR` set, the classlist and jli trace are copied from it, not generated on the build JDK (ruling R67) | upstream makes target link optimization data across operating systems |
 
 Not a patch: every target link takes clang22's own `libc++.a`, hidden, plus the system `libc++abi`
 (`-nostdlib++ -Wl,-load_hidden,<clang22>/lib/libc++.a -lc++abi` in `build/build-jdk.sh`'s
@@ -85,6 +86,7 @@ Hunks are numbered in the order they appear for each file in `mavericks.patch`.
 
 | File | Hunk | Summary | Class | Destination | Exit |
 |---|---|---|---|---|---|
+| `make/GenerateLinkOptData.gmk` | 1/1 | with `MAVERGREEN_LINK_OPT_DIR` set, `classlist` and `default_jli_trace.txt` are copied from it | JDK-headless | `patches/0027-build-supplied-link-opt-data.patch` | upstream makes target link optimization data across operating systems |
 | `make/autoconf/flags.m4` | 1/1 | x86_64 `MACOSX_VERSION_MIN` 10.9.0 (aarch64 keeps 11.00.00) | JDK-headless | `patches/0001-build-deployment-target-10.9.patch` | never: upstream's floor is 11 |
 | `make/autoconf/toolchain.m4` | 1/1 | configure no longer requires `metal`/`metallib` | JDK-headless | `patches/0002-build-no-metal.patch` | never: no Metal on 10.9 |
 | `make/modules/java.desktop/lib/AwtLibraries.gmk` | 1/4 | `libawt` stops linking `-framework Metal` | JDK-headless | `patches/0002-build-no-metal.patch` | never |
@@ -293,8 +295,8 @@ that every cited one is defined here). Each says what was decided, why, and what
   differs, only what records its hashes may differ with it, each reported as excused: `lib/modules`,
   and a jmod's `classes/module-info.class` that holds `ModuleHashes` on both sides (in 25.0.5,
   `java.base`'s alone). It also excuses, and names, what differs by design: the `host` each was built
-  on; the `bootjdk` (10.9 boots with the installed jdk25, since the pinned Temurin build is aarch64;
-  the cross build with that Temurin); and, when one side records `pandoc=none`, the man pages it could
+  on; the `bootjdk` (10.9 boots with the installed jdk25, since no pinned Temurin build runs there;
+  the cross build with Temurin's, x64 on Linux and aarch64 on a Mac, R67); and, when one side records `pandoc=none`, the man pages it could
   not make (R19), in the image's `man/` and each jmod's `man/`. Both builds configure with
   `--disable-cds-archive`: the image ships no default CDS archive and the postinstall writes it (R28),
   and a cross build cannot make one while a native one would. An archive inside a jmod
@@ -517,3 +519,68 @@ that every cited one is defined here). Each says what was decided, why, and what
   - **Race.java** left the known-failures list: the guest gate runs it again.
 
   Cost: none in jdk-25. The fix and its costs are Recaulk's. Exit: none while 10.9 is supported.
+- **R67** CI builds the image on x86_64 Linux, through `--openjdk-target=x86_64-apple-darwin` from
+  `x86_64-pc-linux-gnu`, with no macOS runner; a modern Mac's cross build and 10.9's native build stay
+  as they were. The parts:
+  - **Compiler:** clang22's Linux archive (`fetch_clang22.sh`, unpacked under the build root with
+    fetch_sdk.sh's 10.9 SDK, so no `sdk10-9` product is installed), with the same flags as on a Mac.
+  - **Build compiler:** `--with-toolchain-type=clang` holds the compiler of the build's own tools
+    (adlc and the like) to clang too, so `BUILD_CC`/`BUILD_CXX` are clang22 targeting
+    `x86_64-unknown-linux-gnu` against the host's libc, libstdc++ and libgcc (clang22's archive
+    carries libc++ and compiler-rt for Darwin only).
+  - **Build JDK:** configure works out one set of OS defines, the target's, for the target and for
+    the build JDK a cross build makes, which works where only the CPU differs but leaves a Linux
+    hotspot built with Darwin's defines (`semaphore_linux.hpp` not found). So `build/build-jdk.sh`
+    configures the same patched source for Linux alone (headless, the same version arguments),
+    makes its `jdk-image` there, and hands that to the cross configure as `--with-build-jdk`. It is
+    a whole image, not the few modules upstream's internal step makes: with an external build JDK,
+    `make/GenerateLinkOptData.gmk` writes the shipped `lib/classlist` by running that JDK with
+    `-XX:DumpLoadedClassList`, which an exploded JDK refuses, and `Main.gmk`'s jmod and image
+    targets build every module's natives whatever `JAVA_MODULES` names. Cost: a second, headless
+    Linux build in CI's `build` job.
+  - **Boot JDK and pandoc:** Temurin's Linux x64 build and pandoc's linux-amd64 tarball, pinned in
+    `components/bootjdk` and `components/pandoc`; the macOS pins move to `*-macos` for a Mac's build.
+  - **Apple's tools:** configure requires `otool`, `install_name_tool`, `lipo`, `strip`, `nm`, `ar`,
+    `SetFile`, `xattr`, `dsymutil` and `mig` of a macosx target. `jdk_host_tools` links the first
+    six to clang22's `llvm-*` (GNU `strip` and `nm` cannot read Mach-O), and writes stand-ins for
+    the rest. `dsymutil` refuses every call, since a `--with-native-debug-symbols=none` build makes
+    none. `make/MacBundles.gmk` runs `SetFile -a B` on `images/jdk-bundle`, a Finder bundle bit on a
+    directory nothing ships (`build/package-pkg.sh` makes the `.jdk` from `image/`), so `SetFile`
+    takes that call as a no-op and refuses any other. `make/common/FileUtils.gmk` asks `xattr -ls` of every
+    file it copies, to clear a Mac file's attributes; a file made on Linux has none, so the `xattr`
+    stand-in lists nothing for `-ls` and refuses any other call.
+  - **mig:** Apple's mig has no Linux build. `build/mig/mig.in` copies the `mach_exc` stubs Apple's
+    mig made once from the pinned SDK's `mach/mach_exc.defs` (committed in `build/mig/`), after
+    checking that file's SHA-256; it refuses any other call. Declared as the `linux-mig` deviation.
+  - **DTrace:** configure enables hotspot's DTrace probes only when it finds `dtrace`, and on a
+    macosx target they need only the headers `dtrace -h` makes from `src/hotspot/os/posix/dtrace/*.d`
+    (`make/hotspot/gensrc/GensrcDtrace.gmk`; no `-G` step). Apple's dtrace has no Linux build, so
+    `jdk_host_tools` writes a `dtrace` (`build/dtrace/dtrace.in`) that copies the headers Mac OS X
+    10.9's own dtrace made (`scripts/gen-dtrace-headers.sh`, committed in `build/dtrace/`), after
+    `jdk_dtrace_check` holds the source's `.d` files to `build/dtrace/sources.sha256`. Declared as
+    the `linux-dtrace` deviation.
+  - **Classlist and jli trace:** upstream writes `lib/classlist` and jdk.jlink's
+    `default_jli_trace.txt` by running HelloClasslist on the build JDK, which on Linux records
+    Linux's class loading (`sun/nio/fs/LinuxFileSystem`, no `MacOSXFileSystem`). `patches/0027`
+    has every cross build copy in the pair `scripts/gen-link-opt.sh` wrote on Mac OS X 10.9 with
+    the cross-built JDK, by upstream's recipe on an interim image of `java.base` and
+    `java.logging` (`build/link-opt/`). It matches release 1's, made on an arm64 Mac, but for four
+    classes the shipped `java.base`, which records module hashes, loads at boot (`ModuleHashes$Builder`
+    among them); the jli trace is the same. A native 10.9 build writes its own.
+    `build/link-opt/source` names the `jdk-ref` it is for; `build/build-jdk.sh` refuses another
+    unless `JDK_LINK_OPT=bootstrap`, and `tests/link-opt-test.sh` fails, so an upstream bump forces
+    regeneration. Declared as the `link-opt` deviation.
+  - **No signature:** Linux has no `codesign`, so configure finds none and the image's Mach-O are
+    unsigned, where a Mac's cross build signs them ad hoc. 10.9 runs x86_64 code unsigned, and
+    `build/compare-builds.sh` already lets a signature differ (R55).
+  - **Packaging:** the updater is shipyard's `build_updater.sh`, and `build/package-pkg.sh` and its
+    test read plists with stevedore and payloads with `pkg_read.sh`. The generated preinstall's
+    PlistBuddy runs only on a Mac, so its upgrade check moved into `tests/smoke-mavericks.sh`'s
+    upgrade leg in the 10.9 guest.
+
+  - **CI:** `tests`, `build` and `package` run on `ubuntu-latest`, and `build` still needs `tests`, so
+    the repo's tests, its native fixtures among them, gate the long build. Only `vm-test`'s 10.9 guest
+    runs what the build made.
+
+  Cost: one more committed input, the mig stubs, which nothing regenerates on Linux. Exit: none for the
+  build host; the stubs go when the family has a Linux-hosted mig (cctools QUEUE "Linux-hosted mig").

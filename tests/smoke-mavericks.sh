@@ -7,7 +7,8 @@
 #            upgrade leg: with a tag in components/previous-release/version, installs that release's
 #              pkg from PREVIOUS_PKG (default: previous/jdk-<tag>.pkg beside PKG, where CI's runner put
 #              it with scripts/fetch-previous-release.sh, so this guest needs no gh or token), checks its
-#              manifest version is the tag, then installs PKG over it and checks the manifest version and
+#              manifest version is the tag, plants a stale file in its .jdk bundle, then installs PKG
+#              over it and checks the stale file is gone, the manifest version and
 #              /usr/libexec/java_home -v 25; a missing pkg, one named for another tag or one whose
 #              manifest says another version fails; only `none` prints "skip upgrade: no previous release
 #              pinned" and installs PKG alone, and an unreadable, empty or malformed pin fails;
@@ -73,11 +74,14 @@ case "$prev" in
     [ "$(basename "$ppkg")" = "jdk-$prev.pkg" ] || fail "the previous pkg $ppkg is not jdk-$prev.pkg, the pinned $prev"
     install_pkg "$ppkg"
     [ "$(installed_version)" = "$prev" ] || fail "after installing $prev the manifest says $(installed_version)"
+    stale=/Library/Java/JavaVirtualMachines/mavergreen-jdk25.jdk/Contents/MacOS/stale
+    sudo touch "$stale" || fail "could not plant $stale"
     install_pkg "$pkg"
+    [ ! -e "$stale" ] || fail "the upgrade's preinstall left $stale: it must clear the installed .jdk bundle whole"
     [ "$(installed_version)" = "$JDK_VERSION" ] || fail "the upgrade from $prev left version $(installed_version), not $JDK_VERSION"
     jh="$(/usr/libexec/java_home -v 25 2>/dev/null)" || fail "after the upgrade from $prev, java_home -v 25 finds nothing"
     [ "$jh" = "$home" ] || fail "after the upgrade from $prev, java_home -v 25 is $jh, not $home"
-    echo "ok upgrade: $prev to $JDK_VERSION, java_home -v 25 is $home" ;;
+    echo "ok upgrade: $prev to $JDK_VERSION, the old .jdk bundle cleared, java_home -v 25 is $home" ;;
 esac
 
 [ "$(installed_version)" = "$JDK_VERSION" ] || fail "the installed manifest version is '$(installed_version)', not $JDK_VERSION"

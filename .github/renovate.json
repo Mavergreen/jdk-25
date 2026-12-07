@@ -63,9 +63,9 @@
     },
     {
       "customType": "regex",
-      "description": "The boot JDK (Temurin 25 GA, macOS aarch64 tar.gz): a build input whose files do not ship, but it compiles the shipped classes and writes their jars' Created-By, so it is declared state and a bump makes reconcile cut a repackage. TAG and the asset's SHA-256 move together (github-release-attachments); build/toolchain.sh derives the download URL from TAG.",
+      "description": "The boot JDK (Temurin 25 GA): components/bootjdk/version pins the Linux x64 tar.gz CI's release build runs, components/bootjdk-macos/version the macOS aarch64 one a modern Mac's developer build runs. A build input whose files do not ship, but it compiles the shipped classes and writes their jars' Created-By, so the Linux pin is declared state and a bump makes reconcile cut a repackage. One depName over both files puts both in one PR; in each, TAG and that file's asset's SHA-256 move together (github-release-attachments finds the asset by the digest it pins). build/toolchain.sh derives the download URL from TAG.",
       "managerFilePatterns": [
-        "/^components/bootjdk/version$/"
+        "/^components/bootjdk(-macos)?/version$/"
       ],
       "matchStrings": [
         "TAG=(?<currentValue>jdk-25[^\\s]*)\\s+SHA256=(?<currentDigest>[0-9a-f]{64})"
@@ -77,9 +77,9 @@
     },
     {
       "customType": "regex",
-      "description": "pandoc (macOS arm64 zip), which configure uses to make the man pages: a build input whose files do not ship, but the man pages it makes do, so it is declared state and a bump makes reconcile cut a repackage. VERSION and the asset's SHA-256 move together (github-release-attachments); build/toolchain.sh's jdk_pandoc derives the download URL from VERSION.",
+      "description": "pandoc, which configure uses to make the man pages: components/pandoc/version pins the linux-amd64 tarball CI's release build runs, components/pandoc-macos/version the macOS arm64 zip a modern Mac's developer build runs. A build input whose files do not ship, but the man pages it makes do, so the Linux pin is declared state and a bump makes reconcile cut a repackage. One depName over both files puts both in one PR; in each, VERSION and that file's asset's SHA-256 move together (github-release-attachments); build/toolchain.sh's jdk_pandoc derives the download URL from VERSION.",
       "managerFilePatterns": [
-        "/^components/pandoc/version$/"
+        "/^components/pandoc(-macos)?/version$/"
       ],
       "matchStrings": [
         "VERSION=(?<currentValue>\\d[^\\s]*)\\s+SHA256=(?<currentDigest>[0-9a-f]{64})"

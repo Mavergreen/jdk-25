@@ -7,8 +7,9 @@ the cross build's inputs and assumptions hold up.
 `build/build-jdk.sh` is the one recipe for both. On 10.9 (`jdk_host_is_109` in `build/toolchain.sh`)
 it changes three things:
 
-- **Boot JDK:** the installed `/usr/local/mavergreen/jdk25` (`jdk_boot_jdk`). The cross build uses the
-  Temurin aarch64 build pinned in `components/bootjdk/version`.
+- **Boot JDK:** the installed `/usr/local/mavergreen/jdk25` (`jdk_boot_jdk`). The cross build uses
+  Temurin: on Linux, as CI builds releases, the x64 build pinned in `components/bootjdk/version`; on a
+  modern Mac the aarch64 build pinned in `components/bootjdk-macos/version`.
 - **Compiler:** the installed `/usr/local/mavergreen/clang22` (`jdk_toolchain`). It must be exactly
   the release `components/clang22/version` pins.
 - **Target:** configure gets no `--openjdk-target` (`jdk_target_args`), because the build machine is
@@ -32,9 +33,9 @@ On the 10.9.5 box:
 
 You don't install anything else:
 
-- **GNU make:** configure accepts the 10.9 `/usr/bin/make`, GNU Make 3.81. The arm64 runners that
-  cross-build releases have the same version: their configure logs `Using GNU make at /usr/bin/make
-  (version: GNU Make 3.81)`. If a `gmake` is on PATH (the family `make` product), configure checks that
+- **GNU make:** configure accepts the 10.9 `/usr/bin/make`, GNU Make 3.81, the same version a modern
+  Mac's cross build finds (its configure logs `Using GNU make at /usr/bin/make (version: GNU Make
+  3.81)`); the Linux runners that cross-build releases have GNU Make 4. If a `gmake` is on PATH (the family `make` product), configure checks that
   one instead, while `build/build-jdk.sh` still runs `make`.
 - **autoconf and m4:** `jdk_autoconf` builds the pinned GNU autoconf (`components/autoconf/version`)
   and GNU m4 (`components/m4/version`) into the build root and hands them to configure (PORT.md ruling

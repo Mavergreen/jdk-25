@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- builds the pinned jtreg with build/toolchain.sh's boot JDK
+# platform: host-agnostic
 # usage: sh tests/jtreg-deps-test.sh
 #   jtreg's make/build.sh downloads its own dependencies with wget or curl, unpinned and without retry
 #   (archive.apache.org's Ant failed CI twice). build/toolchain.sh's jdk_jtreg_fetch fetches the jtreg
@@ -13,7 +13,8 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
 fail() { echo "FAIL $*"; exit 1; }
-case "$(uname -s)" in Darwin) ;; *) echo "SKIP jtreg-deps: macOS only"; exit 77 ;; esac
+# platform: jdk_boot_jdk has a JDK for a Mac and for x86_64 Linux, which builds jtreg
+case "$(uname -s)/$(uname -m)" in Darwin/*|Linux/x86_64) ;; *) echo "SKIP jtreg-deps: no pinned boot JDK for $(uname -s) $(uname -m)"; exit 77 ;; esac
 . "$MAVERICKS_ROOT/build/toolchain.sh"
 boot="$(jdk_boot_jdk)" || fail "jdk_boot_jdk failed"
 mkdir -p "$(jdk_build_root)"

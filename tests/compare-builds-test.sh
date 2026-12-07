@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- compiles its fixtures' Mach-O with build/toolchain.sh's clang22, and the compat guard reads them
+# platform: host-agnostic
 # usage: sh tests/compare-builds-test.sh
 #   build/compare-builds.sh CROSS_IMAGE NATIVE_IMAGE against fixture images, each a JDK home (bin, conf,
 #   man, release, lib with a dylib, lib/modules and a jar with a manifest, and one jmod holding
@@ -23,7 +23,6 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
 fail() { echo "FAIL $*"; exit 1; }
-[ "$(uname -s)" = Darwin ] || { echo "SKIP: compare-builds needs macOS"; exit 77; }
 . "$MAVERICKS_ROOT/build/toolchain.sh"
 jdk_toolchain > /dev/null 2>&1 || fail "jdk_toolchain failed"
 t="$(mktemp -d "${TMPDIR:-/tmp}/compare-builds-test.XXXXXX")"

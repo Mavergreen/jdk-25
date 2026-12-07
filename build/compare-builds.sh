@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- shipyard's compat guard reads each image's Mach-O with otool, nm and lipo
+# platform: host-agnostic
 #   usage: sh build/compare-builds.sh CROSS_IMAGE NATIVE_IMAGE
 #          Compares a cross-built JDK image with a native Mac OS X 10.9 one. Each is a JDK home with its
 #          build-info.txt beside it, as build/build-jdk.sh leaves $(jdk_build_root)/image and CI's image
@@ -33,6 +33,11 @@ for i in "$1" "$2"; do
   [ -f "$(dirname "$i")/build-info.txt" ] || { echo "compare-builds: no build-info.txt beside $i" >&2; exit 2; }
 done
 . "$here/toolchain.sh"
+# platform: off a Mac the compat guard reads Mach-O with clang22's llvm-lipo and llvm-otool, which
+#           jdk_toolchain names as LIPO and OTOOL
+if [ "$(uname -s)" != Darwin ] && [ -z "${LIPO:-}" ]; then
+  jdk_toolchain > /dev/null 2>&1 || { echo "compare-builds: jdk_toolchain failed" >&2; exit 2; }
+fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/compare-builds.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 bad=0

@@ -1,0 +1,36 @@
+#!/bin/sh
+# platform: host-agnostic
+#   usage: mig [-isysroot SDK] [-arch ARCH] -server S.c -user U.c -header H.h .../mach/mach_exc.defs
+#          Stands in for Apple's mig, which has no Linux build, for the one call the JDK makes
+#          (make/modules/jdk.hotspot.agent/Gensrc.gmk): it copies the committed x86_64 mach_exc stubs
+#          beside it (@STUBS@) to S, U and H, after checking that the .defs is the one they were made
+#          from (mach_exc.defs.sha256). Any other call, another arch or another .defs fails.
+#          To regenerate the stubs, on a Mac with the Command Line Tools and the pinned 10.9 SDK
+#          (fetch_sdk.sh), in build/mig:
+#            mig -isysroot "$SDK" -arch x86_64 -server mach_excServer.c -user mach_excUser.c \
+#              -header mach_exc.h "$SDK/usr/include/mach/mach_exc.defs"
+#            shasum -a 256 "$SDK/usr/include/mach/mach_exc.defs" | cut -d' ' -f1 > mach_exc.defs.sha256
+set -eu
+stubs='@STUBS@'
+die() { echo "mig (jdk-25 stand-in): $*" >&2; exit 1; }
+server=; user=; header=; arch=x86_64; defs=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -isysroot) [ "$#" -ge 2 ] || die "-isysroot needs a value"; shift 2 ;;
+    -arch) [ "$#" -ge 2 ] || die "-arch needs a value"; arch=$2; shift 2 ;;
+    -server) [ "$#" -ge 2 ] || die "-server needs a value"; server=$2; shift 2 ;;
+    -user) [ "$#" -ge 2 ] || die "-user needs a value"; user=$2; shift 2 ;;
+    -header) [ "$#" -ge 2 ] || die "-header needs a value"; header=$2; shift 2 ;;
+    -*) die "unsupported option $1" ;;
+    *) [ -z "$defs" ] || die "more than one .defs: $defs $1"; defs=$1; shift ;;
+  esac
+done
+[ "$arch" = x86_64 ] || die "the committed stubs are x86_64, not $arch"
+case "$defs" in */mach/mach_exc.defs) ;; *) die "only mach/mach_exc.defs has committed stubs, not '$defs'" ;; esac
+[ -n "$server" ] && [ -n "$user" ] && [ -n "$header" ] || die "needs -server, -user and -header"
+want="$(cat "$stubs/mach_exc.defs.sha256")"
+have="$( (sha256sum "$defs" 2>/dev/null || shasum -a 256 "$defs") | cut -d' ' -f1)"
+[ "$have" = "$want" ] || die "$defs is not the .defs the stubs were made from (sha256 $have, want $want); regenerate them (see this script's usage)"
+cp "$stubs/mach_excServer.c" "$server"
+cp "$stubs/mach_excUser.c" "$user"
+cp "$stubs/mach_exc.h" "$header"

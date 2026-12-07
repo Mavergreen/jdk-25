@@ -1,9 +1,9 @@
 #!/bin/sh
-# platform: macOS-only -- reads Mach-O with otool and shipyard's compat guard
+# platform: host-agnostic
 # usage: JDK_BUILD=1 sh tests/build-jdk-test.sh
 #   Checks the image build/build-jdk.sh left in $(jdk_build_root)/image, or JDK_IMAGE, with its test natives
-#   (JDK_TEST_NATIVES) and build-info.txt (JDK_BUILD_INFO) beside it. Exits 77 (skip) unless JDK_BUILD=1,
-#   and off macOS. Every static check runs on any Mac; the java.awt.headless-unset and keytool -cacerts checks
+#   (JDK_TEST_NATIVES) and build-info.txt (JDK_BUILD_INFO) beside it. Exits 77 (skip) unless JDK_BUILD=1.
+#   Every static check runs on any Mac and on Linux (otool and nm from clang22 there); the java.awt.headless-unset and keytool -cacerts checks
 #   execute the image, so they run only where this host's CPU runs the image's bin/java natively
 #   (tests/lib/host-cpu.sh: Mac OS X 10.9). Anywhere else (an arm64 Mac, Rosetta or not) nothing of the
 #   image is executed: the static checks decide PASS or FAIL, cacerts is read with the boot JDK's keytool,
@@ -13,9 +13,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
 fail() { echo "FAIL $*" >&2; exit 1; }
 [ "${JDK_BUILD:-}" = 1 ] || { echo "SKIP: set JDK_BUILD=1 after sh build/build-jdk.sh"; exit 77; }
-[ "$(uname -s)" = Darwin ] || { echo "SKIP: build-jdk needs macOS"; exit 77; }
 
 . "$MAVERICKS_ROOT/build/toolchain.sh"
+# platform: off a Mac, jdk_toolchain points OTOOL and NM at clang22's llvm-otool and llvm-nm, which read
+#           Mach-O; on a Mac otool and nm are Apple's, or clang22's where jdk_toolchain set them
+if [ "$(uname -s)" != Darwin ]; then jdk_toolchain > /dev/null 2>&1 || fail "jdk_toolchain failed"; fi
+: "${OTOOL:=otool}" "${NM:=nm}"
 . "$here/lib/host-cpu.sh"
 img="${JDK_IMAGE:-$(jdk_build_root)/image}"
 [ -d "$img" ] || fail "no image at $img; run sh build/build-jdk.sh"
@@ -56,17 +59,17 @@ while IFS= read -r f; do
   # platform: a sub-framework's install name nests inside its umbrella (JavaVM.framework/Versions/A/
   #           Frameworks/JavaRuntimeSupport.framework), so the whole path up to the last .framework is
   #           what the 10.9 SDK must have.
-  otool -L "$f" | sed -n 's|^[[:space:]]*\(/System/Library/Frameworks/.*\.framework\)/.*|\1|p' | sort -u | while IFS= read -r fw; do
+  "$OTOOL" -L "$f" | sed -n 's|^[[:space:]]*\(/System/Library/Frameworks/.*\.framework\)/.*|\1|p' | sort -u | while IFS= read -r fw; do
     [ -d "$sdk$fw" ] \
       || { echo "FAIL ${f#"$img"/} links $fw, which the 10.9 SDK does not have" >&2; exit 1; }
   done || exit 1
   # platform: clang22's libc++ is linked into each C++ binary, hidden (ruling R21); a libc++.1.dylib
   #           load command means a link took the 10.9 SDK's libc++ instead.
-  if otool -L "$f" | grep -q '/libc++\.1\.dylib '; then
+  if "$OTOOL" -L "$f" | grep -q '/libc++\.1\.dylib '; then
     echo "FAIL ${f#"$img"/} links libc++.1.dylib, not clang22's own libc++ (ruling R21)" >&2; exit 1
   fi
 done < "$T/macho"
-if otool -L "$img/lib/server/libjvm.dylib" | grep -Eq '/(Metal|MetalKit)\.framework/'; then
+if "$OTOOL" -L "$img/lib/server/libjvm.dylib" | grep -Eq '/(Metal|MetalKit)\.framework/'; then
   fail "lib/server/libjvm.dylib links Metal, which arrived in 10.11"
 fi
 
@@ -77,7 +80,7 @@ echo "ok static: $(wc -l < "$T/macho" | tr -d ' ') Mach-O pass the compat guard"
 
 # platform: -dead_strip_dylibs keeps R21's -lc++abi only in binaries that take a symbol from it; libzip
 #           is C, so a libc++abi load command there means the link kept every -l it was given.
-if otool -L "$img/lib/libzip.dylib" | grep -q '/libc++abi\.dylib '; then
+if "$OTOOL" -L "$img/lib/libzip.dylib" | grep -q '/libc++abi\.dylib '; then
   fail "lib/libzip.dylib, which is C, links libc++abi.dylib: the links lack -Wl,-dead_strip_dylibs"
 fi
 

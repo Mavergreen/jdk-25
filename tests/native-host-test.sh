@@ -4,7 +4,7 @@
 #   build/toolchain.sh on Mac OS X 10.9, which builds natively: jdk_target_args prints nothing there (no
 #   --openjdk-target) and --openjdk-target=x86_64-apple-darwin elsewhere; jdk_boot_jdk is the installed
 #   /usr/local/mavergreen/jdk25, refused, naming it, when its bin/java is missing; jdk_boot_jdk_id HOME is
-#   jdk25-<its release's JAVA_RUNTIME_VERSION> there and components/bootjdk/version's TAG elsewhere; and
+#   jdk25-<its release's JAVA_RUNTIME_VERSION> there and components/bootjdk-macos/version's TAG-macos-aarch64 on a modern Mac; and
 #   jdk_toolchain's clang22 is the installed /usr/local/mavergreen/clang22, refused, naming it, when
 #   absent. On a real 10.9 with both installed, the installed ones are what it gets; elsewhere the installed
 #   jdk25 is never run (PORT.md ruling R18): jdk_boot_jdk runs its java -version.
@@ -38,7 +38,7 @@ cat > "$t/bin/uname" <<'EOF'
 case "${1:-}" in -s) echo Darwin ;; -r) echo 13.4.0 ;; -m) echo x86_64 ;; *) echo Darwin ;; esac
 EOF
 chmod +x "$t/bin/uname"
-tag="$(sed -n 's/^TAG=//p' "$MAVERICKS_ROOT/components/bootjdk/version" | tr -d '[:space:]')"
+tag="$(sed -n 's/^TAG=//p' "$MAVERICKS_ROOT/components/bootjdk-macos/version" | tr -d '[:space:]')"
 mkdir -p "$t/home"; printf 'JAVA_RUNTIME_VERSION="25.0.5.0.3+3-mavericks.1"\nJAVA_VERSION="25.0.5.0.3"\n' > "$t/home/release"
 
 in109() { PATH="$t/bin:$PATH" /bin/sh -c '. "$MAVERICKS_ROOT/build/toolchain.sh"; '"$1"; }
@@ -55,7 +55,7 @@ if ! onhost 'jdk_host_is_109'; then
   got="$(onhost 'jdk_target_args')" || fail "jdk_target_args failed"
   [ "$got" = --openjdk-target=x86_64-apple-darwin ] || fail "jdk_target_args off 10.9 printed '$got'"
   got="$(/bin/sh -c '. "$MAVERICKS_ROOT/build/toolchain.sh"; jdk_boot_jdk_id "$1"' x "$t/home")" || fail "jdk_boot_jdk_id failed"
-  [ "$got" = "$tag" ] || fail "jdk_boot_jdk_id off 10.9 printed '$got', not the pinned $tag"
+  [ "$got" = "$tag-macos-aarch64" ] || fail "jdk_boot_jdk_id off 10.9 printed '$got', not the pinned $tag-macos-aarch64"
 fi
 
 if [ -x /usr/local/mavergreen/jdk25/bin/java ]; then

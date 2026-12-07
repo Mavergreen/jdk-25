@@ -23,7 +23,7 @@ upd_id="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" updater-bundle-id "$short")"
 feed="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" feed "$short")"
 upd_rel="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" updater-app "$short")"
 label="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" agent-label "$short")"
-STEVEDORE="$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")"
+STEVEDORE="$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")"; export STEVEDORE
 mkdir -p "$(jdk_build_root)"
 t="$(mktemp -d "$(jdk_build_root)/package-test.XXXXXX")"
 trap 'rm -rf "$t"' EXIT
@@ -219,10 +219,9 @@ run_postinstall "$pkg" || fail "postinstall failed when -Xshare:dump did: $(cat 
 grep -q "^$short: WARNING: bin/java -Xshare:dump failed (exit 1)" "$t/post.out" \
   || fail "a failed -Xshare:dump is not logged: $(cat "$t/post.out")"
 grep -q "Error occurred during initialization of VM" "$t/post.out" || fail "the log does not carry java's own error: $(cat "$t/post.out")"
-# platform: the generated target preinstall deliberately uses the installing Mac's PlistBuddy.
-#           The existing macOS tests job retains this assertion; Linux exercises the package and
-#           portable postinstall fixture above without pretending to run that target-only reader.
-upgrade_check="not run here: target preinstall cleanup (retained in the macOS tests job)"
+# platform: stage_product.sh's generated preinstall reads the installed manifest with /usr/libexec/PlistBuddy,
+#           which only a Mac has; vm-test's upgrade leg runs it on Mac OS X 10.9 (tests/smoke-mavericks.sh)
+upgrade_check="not run here: the upgrade's preinstall, whose PlistBuddy needs a Mac (vm-test's upgrade leg runs it on 10.9)"
 if [ -x /usr/libexec/PlistBuddy ]; then
   mkdir -p "$t/root/$jdkdir/Contents/MacOS"; : > "$t/root/$jdkdir/Contents/MacOS/stale"
   STEVEDORE="$STEVEDORE" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/preinstall" "$pkg" / "$t/root" > "$t/pre.out" 2>&1 \
