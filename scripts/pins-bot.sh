@@ -55,7 +55,7 @@ where() {  # where <KEY>: the pin file and line key that hold it
   esac
 }
 # spec: scripts/pin-jtreg-deps.sh -- its output is TAG=<tag>, then one line per file jtreg's build
-#       downloads, <path> <SHA-256> <URL>..., each path once, every URL https on a host its formulas use;
+#       downloads, <path> <SHA-256> <URL>..., each path once, every URL https on a host its formulas or fallbacks use;
 #       the push job writes these lines with a token that can push, so nothing else may reach it
 deps_ok() {  # deps_ok <file> <jtreg tag>
   awk -v tag="$2" '
@@ -72,7 +72,7 @@ deps_ok() {  # deps_ok <file> <jtreg tag>
       if (seen[k]++) bad = "line " NR " repeats " k
       if ($2 !~ /^[0-9a-f]+$/ || length($2) != 64) bad = "line " NR "'"'"'s SHA-256 is not 64 hex digits"
       for (i = 3; i <= NF; i++)
-        if ($i !~ /^https:\/\/(archive\.apache\.org|repo\.huaweicloud\.com|git\.openjdk\.org|repo1\.maven\.org|raw\.githubusercontent\.com\/cbeust\/testng)\/[A-Za-z0-9._\/+-]+$/ || $i ~ /\.\./)
+        if ($i !~ /^https:\/\/(archive\.apache\.org|repo\.huaweicloud\.com|git\.openjdk\.org|repo1\.maven\.org|raw\.githubusercontent\.com\/cbeust\/testng|github\.com\/openjdk\/(jtharness|asmtools)\/archive\/refs\/tags)\/[A-Za-z0-9._\/+-]+$/ || $i ~ /\.\./)
           bad = "line " NR "'"'"'s URL " $i " is not one jtreg'"'"'s build uses"
     }
     END {

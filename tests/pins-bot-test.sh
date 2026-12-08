@@ -79,7 +79,7 @@ for b in "TAG jtreg-latest" "TAG jtreg-8.3+1;x" "SHA256 abc"; do
   grep -q "components/jtreg/version's ${b% *} is '" "$T/err" || fail "values: $(cat "$T/err")"
   git -C "$R" checkout -q -- components/jtreg/version
 done
-for b in "s|https://repo1.maven.org|https://evil.example|" "s|githubusercontent.com/cbeust/testng/|githubusercontent.com/someone/else/|" "1s|.*|TAG=jtreg-8.3+1|" "/guice/d" "2s| [0-9a-f]* | abc |" "\$a\\
+for b in "s|https://repo1.maven.org|https://evil.example|" "s|githubusercontent.com/cbeust/testng/|githubusercontent.com/someone/else/|" "s|github.com/openjdk/asmtools/|github.com/someone/asmtools/|" "1s|.*|TAG=jtreg-8.3+1|" "/guice/d" "2s| [0-9a-f]* | abc |" "\$a\\
 extra/x.zip $Z https://repo1.maven.org/x.zip"; do
   newdeps "$(sed -n 's/^TAG=//p' "$JV")" "$b" > "$JD"
   if bot values > /dev/null 2> "$T/err"; then fail "handed on deps edited by [$b]"; fi

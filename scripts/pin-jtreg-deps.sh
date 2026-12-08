@@ -44,8 +44,10 @@ tng="$(v TESTNG_VERSION)"; tngl="$(v TESTNG_LICENSE_VERSION)"; jc="$(v JCOMMANDE
   #           Apache's own mirrors (dlcdn, downloads) keep only the current release and Maven Central has no
   #           binary zip, and Huawei Cloud's Apache mirror keeps the old ones, byte for byte
   echo "apache-ant-$ant-bin.zip $(v ANT_ARCHIVE_CHECKSUM) https://archive.apache.org/dist/ant/binaries/apache-ant-$ant-bin.zip https://repo.huaweicloud.com/apache/ant/binaries/apache-ant-$ant-bin.zip"
-  echo "jtharness/source.zip $(v JTHARNESS_SRC_ARCHIVE_CHECKSUM) $tools/jtharness/archive/$jth.zip"
-  echo "asmtools/source.zip $(v ASMTOOLS_SRC_ARCHIVE_CHECKSUM) $tools/asmtools/archive/$asm.zip"
+  # platform: git.openjdk.org answered 504 for a whole CI run (2026-12-08), and GitHub's openjdk/jtharness
+  #           and openjdk/asmtools serve the same tag's archive byte for byte, so each is the fallback
+  echo "jtharness/source.zip $(v JTHARNESS_SRC_ARCHIVE_CHECKSUM) $tools/jtharness/archive/$jth.zip https://github.com/openjdk/jtharness/archive/refs/tags/$jth.zip"
+  echo "asmtools/source.zip $(v ASMTOOLS_SRC_ARCHIVE_CHECKSUM) $tools/asmtools/archive/$asm.zip https://github.com/openjdk/asmtools/archive/refs/tags/$asm.zip"
   echo "junit/junit-platform-console-standalone-$ju.jar $(v JUNIT_JAR_CHECKSUM) $maven/org/junit/platform/junit-platform-console-standalone/$ju/junit-platform-console-standalone-$ju.jar"
   echo "testng/testng-$tng.jar $(v TESTNG_JAR_CHECKSUM) $maven/org/testng/testng/$tng/testng-$tng.jar"
   echo "testng-license/LICENSE.txt $(v TESTNG_LICENSE_CHECKSUM) https://raw.githubusercontent.com/cbeust/testng/$tngl/LICENSE.txt"
