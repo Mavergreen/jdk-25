@@ -17,6 +17,7 @@
 #              beside PKG records, ISRG Root X1 among them;
 #            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/smoke-runtime.sh --network, where 77 is a
 #              failure: on this box the JDK must run;
+#            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/zgc-reserve-mavericks.sh, ZGC started 400 times;
 #            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/smoke-gui.sh, headful under a console login;
 #              its 77 (no window server, as in the mavericks-vm guest) is reported and passes;
 #            java-25 -version and javac-25 -version from /usr/local/mavergreen/bin;
@@ -109,6 +110,10 @@ rc=0
 JDK_HOME="$prefix" sh "$here/smoke-runtime.sh" --network || rc=$?
 [ "$rc" -eq 0 ] || fail "smoke-runtime --network exited $rc (77, cannot execute, is a failure on this box)"
 echo "ok smoke-runtime --network"
+rc=0
+JDK_HOME="$prefix" sh "$here/zgc-reserve-mavericks.sh" || rc=$?
+[ "$rc" -eq 0 ] || fail "zgc-reserve-mavericks exited $rc (77 is a failure on this box)"
+echo "ok zgc-reserve-mavericks"
 # spec: PORT.md ruling R60 -- a window needs a console login, which the guest has not; smoke-gui says so
 rc=0
 JDK_HOME="$prefix" sh "$here/smoke-gui.sh" || rc=$?

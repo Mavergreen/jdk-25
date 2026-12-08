@@ -40,6 +40,7 @@ tests/legacysmoke-closerace-test.sh gated
 tests/jtreg.sh gated
 tests/smoke-mavericks.sh on-target
 scripts/gen-link-opt.sh on-target
+tests/zgc-reserve-mavericks.sh on-target
 tests/smoke-usr-bin.sh gated
 tests/smoke-usr-bin-test.sh gated
 build/toolchain.sh native: the boot JDK, built for this host, and jtreg built with it

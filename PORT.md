@@ -39,6 +39,7 @@ what, why on 10.9, provenance and exit.
 | `patches/0025-a11y-legacy-superclass.patch` | `CommonComponentAccessibility` subclasses `NSObject <NSAccessibility>`, not `NSAccessibilityElement` (10.10+) (was `patches-gui/0006`; ruling R61) | never |
 | `patches/0026-a11y-subrole-guards.patch` | menu-bar items and tab buttons report pre-10.12/10.13 roles (was `patches-gui/0007`) | never |
 | `patches/0027-build-supplied-link-opt-data.patch` | with `MAVERGREEN_LINK_OPT_DIR` set, the classlist and jli trace are copied from it, not generated on the build JDK (ruling R67) | upstream makes target link optimization data across operating systems |
+| `patches/0028-hotspot-zgc-reserve-fixed.patch` | ZGC reserves its heap with `mach_vm_map(VM_FLAGS_FIXED)`, never a hinted `mmap` 10.9 can ignore (ruling R68) | Recaulk's `mmap` honours a free hint on 10.9 |
 
 Not a patch: every target link takes clang22's own `libc++.a`, hidden, plus the system `libc++abi`
 (`-nostdlib++ -Wl,-load_hidden,<clang22>/lib/libc++.a -lc++abi` in `build/build-jdk.sh`'s
@@ -100,6 +101,7 @@ Hunks are numbered in the order they appear for each file in `mavericks.patch`.
 | `src/hotspot/os/bsd/os_bsd.cpp` | 1/1 | `anon_mmap`: `MAP_JIT` only on macOS/aarch64 | JDK-headless | `patches/0003-hotspot-no-map-jit-on-x86_64.patch` | never on x86_64 |
 | `src/hotspot/os/bsd/os_perf_bsd.cpp` | 1/2 | include the clock header, `LEGACY_CLOCK_GETTIME` macro | Recaulk | `clock_gettime` | already in Recaulk |
 | `src/hotspot/os/bsd/os_perf_bsd.cpp` | 2/2 | `now_in_nanos` uses the macro | Recaulk | `clock_gettime` | already in Recaulk |
+| `src/hotspot/os/posix/gc/z/zVirtualMemoryManager_posix.cpp` | 1/1 | `pd_reserve` on macOS: `mach_vm_map` with `VM_FLAGS_FIXED`, no overwrite | JDK-headless | `patches/0028-hotspot-zgc-reserve-fixed.patch` | Recaulk's `mmap` honours a free hint on 10.9 |
 | `src/hotspot/os/posix/os_posix.cpp` | 1/5 | include the clock header, macro | Recaulk | `clock_gettime` | already in Recaulk |
 | `src/hotspot/os/posix/os_posix.cpp` | 2/5 | `to_abstime` (timed waits) uses the macro, same clock id | Recaulk | `clock_gettime` | already in Recaulk |
 | `src/hotspot/os/posix/os_posix.cpp` | 3/5 | `javaTimeMillis` uses the macro | Recaulk | `clock_gettime` | already in Recaulk |
@@ -584,3 +586,20 @@ that every cited one is defined here). Each says what was decided, why, and what
 
   Cost: one more committed input, the mig stubs, which nothing regenerates on Linux. Exit: none for the
   build host; the stubs go when the family has a Linux-hosted mig (cctools QUEUE "Linux-hosted mig").
+- **R68** ZGC reserves its heap with `mach_vm_map(VM_FLAGS_FIXED)` on macOS (`patches/0028`). XNU
+  10.9's `mmap` ignores a hint that is not `MAP_FIXED` when the hint lies in the address space's first
+  free hole: its `vm_map_enter` starts at that hole instead, and returns the hole's start. A plain C
+  process misses a 4 TB hint every time, and one 4K mapping below the hint, ending that hole, makes
+  the same hint succeed. ZGC's `pd_reserve` (`os/posix/gc/z/zVirtualMemoryManager_posix.cpp`) takes
+  only the address it asked for: it tries 8192 between 4 TB and 8 TB, then fails with "Failed to
+  reserve 128M address space for Java heap". It usually gets the first because a mapping near 30 GB
+  (the CDS archive and class space) ends the hole; whether one does depends on how the JVM's startup
+  mappings fall. An unsigned image (R67) failed about 1 start in 140 on a loaded 10.9, and the same
+  code signed ad hoc 0 in 1,824, and vm-test (hotspot) failed a ZGC test in three of four runs. With
+  the patch, ZGC never relies on a hint, so whether the image is signed no longer matters to it.
+  `VM_FLAGS_FIXED` without `VM_FLAGS_OVERWRITE` reserves exactly there or fails on an occupied
+  range, as Linux's `MAP_FIXED_NOREPLACE`; ZGC's commits (`MAP_FIXED`) and `munmap` work on such a
+  range. `tests/zgc-reserve-mavericks.sh`, from `tests/smoke-mavericks.sh`, starts ZGC 400 times
+  on 10.9, 8 at a time, with `-Xshare:off`. Cost: one more hotspot patch. Exit: Recaulk's `mmap`
+  honours a free hint on 10.9 (Recaulk QUEUE "mmap honors a free address hint on 10.9 (from
+  jdk-25, 2026-12-07)"); then delete `patches/0028`.
