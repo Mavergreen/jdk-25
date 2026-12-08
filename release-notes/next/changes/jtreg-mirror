@@ -1,0 +1,1 @@
+Build-only change: the test tools now download from a backup mirror when OpenJDK's server is down; the JDK itself is unchanged.
