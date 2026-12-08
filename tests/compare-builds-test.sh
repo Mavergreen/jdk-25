@@ -17,6 +17,8 @@
 #     one missing a file, one whose jmod is missing an entry: exit 1, naming it;
 #     one with a different recaulk=: exit 1, naming the key and both values;
 #     one whose dylib imports _clock_gettime: exit 1, naming the compat guard;
+#     one whose dylib, the same code, is signed ad hoc where the cross image's is not (PORT.md ruling
+#       R68): exit 1, naming it;
 #     one with no man pages though its pandoc is the cross build's: exit 1;
 #     one argument, or a directory with no build-info.txt beside it: exit 2.
 set -eu
@@ -30,8 +32,9 @@ trap 'rm -rf "$t"' EXIT
 
 dylib() {
   printf 'int jdk_fixture(void) { return %s; }\n%s\n' "$2" "${3:-}" > "$t/src.c"
+  # shellcheck disable=SC2086  # $4 is linker flags without spaces, or nothing
   $CC -mmacosx-version-min=10.9 -dynamiclib -Wl,-undefined,dynamic_lookup -Wl,-install_name,@rpath/libfixture.dylib \
-    -o "$1" "$t/src.c" \
+    ${4:-} -o "$1" "$t/src.c" \
     || fail "fixture: could not compile $1"
 }
 stamp=200001010000
@@ -105,6 +108,11 @@ n="$t/same"; image "$n" 1; info "$n"
 run "$c/image" "$n/image"
 [ "$rc" = 0 ] || fail "a native image with the cross image's bytes: exit $rc, not 0: $(cat "$t/out")"
 if grep -q 'differs' "$t/out"; then fail "fixture: the same sources made different bytes: $(cat "$t/out")"; fi
+
+n="$t/signed"; image "$n" 1; info "$n"; dylib "$n/image/lib/libfixture.dylib" 1 '' -Wl,-adhoc_codesign
+run "$c/image" "$n/image"
+[ "$rc" = 1 ] || fail "a native image whose dylib alone is signed: exit $rc, not 1: $(cat "$t/out")"
+has 'signed only in native: lib/libfixture.dylib' "a native image whose dylib alone is signed"
 
 n="$t/bytes"; image "$n" 1; info "$n"; printf 'networkaddress.cache.ttl=-1\n' > "$n/image/conf/net.properties"
 run "$c/image" "$n/image"

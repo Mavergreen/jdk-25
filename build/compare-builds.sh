@@ -10,13 +10,14 @@
 #            the same;
 #            every file and archive entry has the same bytes, except Mach-O, and what records Mach-O
 #            hashes when a Mach-O differs (R55: lib/modules, and a jmod's module-info.class holding
-#            ModuleHashes).
+#            ModuleHashes);
+#            every Mach-O both have is signed on both sides or on neither (R68).
 #          An archive is compared by its entries, never its own bytes: its entries carry configure's
 #          time. A jmod's entries are unpacked (its Mach-O are guarded); a jar's or zip's, in the image
 #          or in a jmod (lib/ct.sym), are compared by length and CRC-32. A jar manifest's Created-By
 #          line names the JDK whose jar tool wrote it, so it is compared apart from the rest of the
 #          manifest, as ARCHIVE!META-INF/MANIFEST.MF:Created-By, and excused when bootjdk differs (R55).
-#          A difference is reported as "Mach-O differs: PATH", "excused (records Mach-O hashes): PATH",
+#          A difference is reported as "Mach-O differs: PATH", "signed only in cross|native: PATH", "excused (records Mach-O hashes): PATH",
 #          "excused (bootjdk's jar wrote it): PATH" or "differs (not Mach-O): PATH", an archive entry as
 #          ARCHIVE!ENTRY. A key only one build-info.txt has is reported, not compared.
 #          Exits 1 on a difference, 2 on a usage error or a missing image or build-info.txt.
@@ -103,6 +104,11 @@ side() {
                    END { if (NR) print acc "  " last }' > "$T/$_n.sums2"
   mv "$T/$_n.sums2" "$T/$_n.sums"
   sed 's/^[^ ]*  //' "$T/$_n.sums" | sort > "$T/$_n.paths"
+  # spec: PORT.md ruling R68 -- whether a Mach-O is signed changes where 10.9 loads it, so a signature
+  #       may differ in bytes but not be present on one side only
+  paste -d '\t' "$T/$_n.macho" "$T/$_n.guard" | while IFS="$(printf '\t')" read -r _m _g; do
+    if "${OTOOL:-otool}" -l "$_g" 2> /dev/null | grep -q 'LC_CODE_SIGNATURE'; then printf '%s\n' "$_m"; fi
+  done | sort > "$T/$_n.signed"
   sort -o "$T/$_n.macho" "$T/$_n.macho"
 }
 side cross "$1"
@@ -155,6 +161,12 @@ join -1 2 -2 2 -o 0,1.1,2.1 "$T/cross.sums" "$T/native.sums" | while read -r p c
 done > "$T/diffs"
 sed -n 's/^macho //p' "$T/diffs" | while IFS= read -r p; do say "Mach-O differs: $p"; done
 machodiff=no; ! grep -q '^macho ' "$T/diffs" || machodiff=yes
+comm -12 "$T/cross.macho" "$T/native.macho" > "$T/both.macho"
+{ comm -23 "$T/cross.signed" "$T/native.signed" | sed 's/^/cross /'; comm -13 "$T/cross.signed" "$T/native.signed" | sed 's/^/native /'; } \
+  | while read -r w p; do
+      if grep -qxF "$p" "$T/both.macho"; then say "signed only in $w: $p"; echo x >> "$T/signbad"; fi
+    done
+[ ! -s "$T/signbad" ] || bad=1
 # spec: PORT.md ruling R55 -- only what records the Mach-O's hashes may differ with them: lib/modules, and
 #       a jmod's module-info.class that holds ModuleHashes on both sides
 hashes() {

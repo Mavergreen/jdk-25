@@ -573,8 +573,16 @@ that every cited one is defined here). Each says what was decided, why, and what
     unless `JDK_LINK_OPT=bootstrap`, and `tests/link-opt-test.sh` fails, so an upstream bump forces
     regeneration. Declared as the `link-opt` deviation.
   - **No signature:** Linux has no `codesign`, so configure finds none and the image's Mach-O are
-    unsigned, where a Mac's cross build signs them ad hoc. 10.9 runs x86_64 code unsigned, and
-    `build/compare-builds.sh` already lets a signature differ (R55).
+    unsigned, where a Mac's build signs them ad hoc. Unsigned is not harmless: it changes where 10.9
+    loads the image, which made ZGC's reservation bug far likelier (R68, fixed there by
+    `patches/0028` whatever the layout). Not ld64.lld's `-adhoc_codesign`: its signature has no
+    special slots or requirements, and 10.9's dyld then writes "dyld: Registered code signature for
+    FILE" to stderr for every signed library a process loads, where `codesign`'s signature leaves it
+    quiet. `build/compare-builds.sh` lets a signature's bytes differ (R55) but reports a Mach-O signed
+    on one side only, so it reports every Mach-O against a Mac's build until this closes. Declared as
+    the `unsigned` deviation. Exit: a family signer that writes `codesign`'s special slots and
+    requirements on Linux (shipyard QUEUE "Linux-built Mach-Os are unsigned where macOS builds were
+    ad-hoc signed").
   - **Packaging:** the updater is shipyard's `build_updater.sh`, and `build/package-pkg.sh` and its
     test read plists with stevedore and payloads with `pkg_read.sh`. The generated preinstall's
     PlistBuddy runs only on a Mac, so its upgrade check moved into `tests/smoke-mavericks.sh`'s
