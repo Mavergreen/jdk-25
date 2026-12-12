@@ -22,4 +22,9 @@ got="$(grep -c '^applying ' "$T/apply.out" || true)"
 if find "$T/src" \( -name '*.orig' -o -name '*.rej' \) | grep -q .; then
   fail "applying patches/ left .orig or .rej files"
 fi
+# spec: .superpowers/specs/2026-12-09-native-refit-design.md -- both of java.base's native-library loads (JNI, FFM) ask refit
+for f in NativeLibraries RawNativeLibraries; do
+  grep -q 'MavergreenRefit\.resolve(name)' "$T/src/src/java.base/share/classes/jdk/internal/loader/$f.java" \
+    || fail "$f.java does not pass its library through MavergreenRefit.resolve(name) (patches/0029)"
+done
 echo "PASS: patches-apply ($want patches)"

@@ -9,7 +9,7 @@ Exit: none while refit exists; delete it with refit.
 
 --- /dev/null
 +++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,217 @@
 +/*
 + * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
 + * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
@@ -63,7 +63,17 @@ Exit: none while refit exists; delete it with refit.
 +
 +    /** The path to load in place of {@code path}: refit's answer, or {@code path} itself. Never throws. */
 +    static String resolve(String path) {
-+        if (!VM.isBooted()) {
++        // Strings only until the library is known to be one refit could answer for: this runs for every
++        // library java.base itself loads, libnio among them, before java.nio.file can work.
++        if (!VM.isBooted() || path == null || !path.startsWith("/")) {
++            return path;
++        }
++        String home = StaticProperty.javaHome();
++        if (home == null || path.startsWith(home.endsWith("/") ? home : home + "/")) {
++            return path;
++        }
++        String os = StaticProperty.osVersion();
++        if (os == null || !(os.equals("10.9") || os.startsWith("10.9."))) {
 +            return path;
 +        }
 +        try {
@@ -217,3 +227,25 @@ Exit: none while refit exists; delete it with refit.
 +        return path;
 +    }
 +}
+--- a/src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java
++++ b/src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java
+@@ -318,7 +318,7 @@
+                 throw new InternalError("Native library " + name + " has been loaded");
+             }
+ 
+-            return load(this, name, isBuiltin, throwExceptionIfFail());
++            return load(this, MavergreenRefit.resolve(name), isBuiltin, throwExceptionIfFail());
+         }
+ 
+         private boolean throwExceptionIfFail() {
+--- a/src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java
++++ b/src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java
+@@ -168,7 +168,7 @@
+             if (handle != 0) {
+                 throw new InternalError("Native library " + name + " has been loaded");
+             }
+-            return load0(this, name);
++            return load0(this, MavergreenRefit.resolve(name));
+         }
+ 
+         /*
