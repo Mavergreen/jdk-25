@@ -40,6 +40,7 @@ what, why on 10.9, provenance and exit.
 | `patches/0026-a11y-subrole-guards.patch` | menu-bar items and tab buttons report pre-10.12/10.13 roles (was `patches-gui/0007`) | never |
 | `patches/0027-build-supplied-link-opt-data.patch` | with `MAVERGREEN_LINK_OPT_DIR` set, the classlist and jli trace are copied from it, not generated on the build JDK (ruling R67) | upstream makes target link optimization data across operating systems |
 | `patches/0028-hotspot-zgc-reserve-fixed.patch` | ZGC reserves its heap with `mach_vm_map(VM_FLAGS_FIXED)`, never a hinted `mmap` 10.9 can ignore (ruling R68) | Recaulk's `mmap` honours a free hint on 10.9 |
+| `patches/0029-java-base-refit-native-libraries.patch` | on 10.9, a native library loaded from outside the JDK is offered to `refit-resolve`, and its answer is loaded (ruling R69) | none while refit exists; delete it with refit |
 
 Not a patch: every target link takes clang22's own `libc++.a`, hidden, plus the system `libc++abi`
 (`-nostdlib++ -Wl,-load_hidden,<clang22>/lib/libc++.a -lc++abi` in `build/build-jdk.sh`'s
@@ -111,6 +112,9 @@ Hunks are numbered in the order they appear for each file in `mavericks.patch`.
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 1/2 | include `<dlfcn.h>` | Recaulk | `clonefile` | already in Recaulk (macports-legacy-support `clonefile.c`, returns `ENOTSUP`) |
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 2/2 | `clonefile` via `dlsym`, `ENOTSUP` when absent so `Files.copy` falls back | Recaulk | `clonefile` | already in Recaulk |
 | `src/java.base/macosx/native/libnio/fs/legacy_macos_fs.h` | 1/1 | new header: `futimens`/`utimensat`/`fchmodat` fallbacks over `futimes`/`utimes`/`lutimes`/`chmod`/`lchmod` | Recaulk | `futimens`, `utimensat`, `fchmodat` | already in Recaulk (macports-legacy-support `utimensat.c`, `atcalls.c`) |
+| `src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java` | 1/1 | new class: asks `/usr/local/mavergreen/bin/refit-resolve v1 PATH` for a 10.9-fixed copy, with the trust check, timeout and per-JVM cache | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
+| `src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java` | 1/1 | `NativeLibraryImpl.open()` loads `MavergreenRefit.resolve(name)` (JNI) | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
+| `src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java` | 1/1 | `RawNativeLibraryImpl.open()` loads `MavergreenRefit.resolve(name)` (FFM) | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
 | `src/java.base/unix/native/libnio/ch/DatagramChannelImpl.c` | 1/2 | `disconnect0`: drop the `disconnectx` (10.11+) branch, use BSD `connect` | JDK-headless | `patches/0005-nio-udp-disconnect-bsd.patch` | a Recaulk back-fill of `disconnectx` |
 | `src/java.base/unix/native/libnio/ch/DatagramChannelImpl.c` | 2/2 | treat `EADDRNOTAVAIL` from that `connect` as success on Apple too | JDK-headless | `patches/0005-nio-udp-disconnect-bsd.patch` | as above |
 | `src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c` | 1/6 | include the fs header, `my_futimens`/`my_utimensat`/`my_fchmodat` pointers | Recaulk | `futimens`, `utimensat`, `fchmodat` | already in Recaulk |
@@ -611,3 +615,24 @@ that every cited one is defined here). Each says what was decided, why, and what
   on 10.9, 8 at a time, with `-Xshare:off`. Cost: one more hotspot patch. Exit: Recaulk's `mmap`
   honours a free hint on 10.9 (Recaulk QUEUE "mmap honors a free address hint on 10.9 (from
   jdk-25, 2026-12-07)"); then delete `patches/0028`.
+- **R69** java.base asks refit for 10.9-fixed copies of native libraries (`patches/0029`). Upstream's
+  macOS natives shipped in jars (JavaFX 25, JNA, zstd-jni, FlatLaf) target 10.11 to 11.0 and call
+  what 10.9 lacks; a separate product, refit, rewrites them with drydock and inserts Recaulk, so the
+  fixes change without a JDK rebuild (spec `.superpowers/specs/2026-12-09-native-refit-design.md`).
+  The contract: on Mac OS X 10.9 only, once the VM has booted, for an absolute path outside
+  `java.home` whose file starts with a Mach-O or fat magic, `NativeLibraries` (JNI) and
+  `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/refit-resolve v1 <path>` with an empty
+  environment and a 30 s timeout. Exit 0 with one existing absolute path on stdout loads that path;
+  exit 3 loads the original; anything else, a timeout or a bad answer loads the original and logs
+  one line on stderr, once per path per JVM. The resolver runs only when it, after resolving
+  symlinks, and every directory from `/usr/local/mavergreen` down to it are owned by root and not
+  group- or world-writable; otherwise it is skipped silently. Answers are cached per JVM by (device,
+  inode, size, mtime). `-Dmavergreen.refit=false` turns it off. 10.9 only: a newer macOS runs the
+  originals, and asking there would only cost a process start. Libraries that native code opens
+  itself (LWJGL's GLFW and OpenAL, JNA's `Native.load`) are out of scope for now (the maintainer's
+  scope A, 2026-12-09); the `v1` contract leaves room for a later `dlopen` hook. Without refit
+  installed the hook finds no resolver and changes nothing; the package will require refit once
+  refit has a release. `tests/refit-hook-test.sh` checks the decisions on any JDK 25, and
+  `tests/refit-hook-mavericks.sh`, from `tests/smoke-mavericks.sh`, checks a JNI and an FFM load on
+  10.9 against a stand-in resolver. Cost: one java.base patch and a process start per new library
+  the first time a JVM loads it. Exit: none while refit exists; delete `patches/0029` with refit.
