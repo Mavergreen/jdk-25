@@ -1,0 +1,219 @@
+What: java.base offers each native library it loads from outside the JDK on Mac OS X 10.9 (JNI's
+  System.load/loadLibrary and FFM's raw loads) to /usr/local/mavergreen/bin/refit-resolve, and loads
+  the copy it answers with; without refit installed, or for any other answer, the library loads unchanged.
+Why on 10.9: upstream's macOS natives shipped in jars (JavaFX, JNA, zstd-jni, FlatLaf) target 10.11 to
+  11.0 and call what 10.9 lacks; refit rewrites them with drydock and Recaulk, updated far more often
+  than the JDK (PORT.md ruling R69; spec .superpowers/specs/2026-12-09-native-refit-design.md).
+Provenance: ours.
+Exit: none while refit exists; delete it with refit.
+
+--- /dev/null
++++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
+@@ -0,0 +1,207 @@
++/*
++ * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
++ * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
++ * Without refit installed, nothing changes.
++ */
++package jdk.internal.loader;
++
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.PrintStream;
++import java.nio.charset.StandardCharsets;
++import java.nio.file.Files;
++import java.nio.file.LinkOption;
++import java.nio.file.Path;
++import java.time.Duration;
++import java.util.Map;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.TimeUnit;
++
++import jdk.internal.misc.VM;
++import jdk.internal.util.StaticProperty;
++
++final class MavergreenRefit {
++
++    record Config(String osVersion, String javaHome, Path resolver, Path trustRoot, int trustedUid,
++                  Duration timeout, boolean enabled, boolean booted, PrintStream log) {}
++
++    private record Key(Object dev, Object ino, long size, Object mtime) {}
++
++    private static final int NOT_MINE = 3;
++    private static final int MAX_ANSWER = 4096;
++    private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
++
++    private final Config c;
++    private final Map<Key, String> answers = new ConcurrentHashMap<>();
++    private final Set<String> logged = ConcurrentHashMap.newKeySet();
++
++    MavergreenRefit(Config c) {
++        this.c = c;
++    }
++
++    private static final class Holder {
++        static final MavergreenRefit INSTANCE = new MavergreenRefit(new Config(
++                StaticProperty.osVersion(), StaticProperty.javaHome(),
++                Path.of("/usr/local/mavergreen/bin/refit-resolve"), Path.of("/usr/local/mavergreen"), 0,
++                Duration.ofSeconds(30), !"false".equals(System.getProperty("mavergreen.refit")),
++                true, System.err));
++    }
++
++    /** The path to load in place of {@code path}: refit's answer, or {@code path} itself. Never throws. */
++    static String resolve(String path) {
++        if (!VM.isBooted()) {
++            return path;
++        }
++        try {
++            return Holder.INSTANCE.resolveWith(path);
++        } catch (Throwable t) {
++            return path;
++        }
++    }
++
++    /** Runs {@code r} as though this thread were already asking refit (for tests). */
++    static void withAsking(Runnable r) {
++        Boolean was = ASKING.get();
++        ASKING.set(Boolean.TRUE);
++        try {
++            r.run();
++        } finally {
++            ASKING.set(was);
++        }
++    }
++
++    String resolveWith(String path) {
++        if (!c.enabled() || !c.booted() || ASKING.get() != null) {
++            return path;
++        }
++        if (c.osVersion() == null || !(c.osVersion().equals("10.9") || c.osVersion().startsWith("10.9."))) {
++            return path;
++        }
++        if (path == null || !path.startsWith("/")) {
++            return path;
++        }
++        Path p = Path.of(path).normalize();
++        if (c.javaHome() != null && p.startsWith(Path.of(c.javaHome()).normalize())) {
++            return path;
++        }
++        Boolean was = ASKING.get();
++        ASKING.set(Boolean.TRUE);
++        try {
++            if (!isMachO(path)) {
++                return path;
++            }
++            Map<String, Object> a = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime");
++            Key k = new Key(a.get("dev"), a.get("ino"), (Long) a.get("size"), a.get("lastModifiedTime"));
++            return answers.computeIfAbsent(k, key -> ask(path));
++        } catch (IOException | RuntimeException e) {
++            return path;
++        } finally {
++            ASKING.set(was);
++        }
++    }
++
++    private static boolean isMachO(String path) throws IOException {
++        byte[] b = new byte[4];
++        try (InputStream in = new FileInputStream(path)) {
++            if (in.readNBytes(b, 0, 4) != 4) {
++                return false;
++            }
++        }
++        int le = (b[0] & 0xff) | (b[1] & 0xff) << 8 | (b[2] & 0xff) << 16 | (b[3] & 0xff) << 24;
++        int be = Integer.reverseBytes(le);
++        return le == 0xfeedfacf || be == 0xcafebabe || be == 0xcafebabf;
++    }
++
++    /** Whether the resolver and every directory from the trust root down to it are owned and writable only by the trusted uid. */
++    private Path trustedResolver() {
++        try {
++            if (!Files.exists(c.resolver())) {
++                return null;
++            }
++            Path root = c.trustRoot().toRealPath();
++            Path real = c.resolver().toRealPath();
++            Path dir = c.resolver().getParent().toRealPath();
++            if (!trusted(real) || !trustedUpTo(real.getParent(), root) || !trustedUpTo(dir, root)) {
++                return null;
++            }
++            return real;
++        } catch (IOException | RuntimeException e) {
++            return null;
++        }
++    }
++
++    private boolean trustedUpTo(Path dir, Path root) throws IOException {
++        if (!dir.startsWith(root)) {
++            return false;
++        }
++        for (Path d = dir; ; d = d.getParent()) {
++            if (!trusted(d)) {
++                return false;
++            }
++            if (d.equals(root)) {
++                return true;
++            }
++        }
++    }
++
++    private boolean trusted(Path p) throws IOException {
++        Map<String, Object> a = Files.readAttributes(p, "unix:uid,mode", LinkOption.NOFOLLOW_LINKS);
++        return (Integer) a.get("uid") == c.trustedUid() && ((Integer) a.get("mode") & 0022) == 0;
++    }
++
++    private String ask(String path) {
++        Path resolver = trustedResolver();
++        if (resolver == null) {
++            return path;
++        }
++        Process proc;
++        try {
++            ProcessBuilder pb = new ProcessBuilder(resolver.toString(), "v1", path);
++            pb.environment().clear();
++            pb.environment().put("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
++            pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
++            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
++            proc = pb.start();
++        } catch (IOException | RuntimeException e) {
++            return fallBack(path, "could not run " + resolver + " (" + e.getMessage() + ")");
++        }
++        try {
++            if (!proc.waitFor(c.timeout().toMillis(), TimeUnit.MILLISECONDS)) {
++                proc.destroyForcibly();
++                return fallBack(path, resolver + " took longer than " + c.timeout().toSeconds() + " s");
++            }
++            int rc = proc.exitValue();
++            if (rc == NOT_MINE) {
++                return path;
++            }
++            if (rc != 0) {
++                return fallBack(path, resolver + " exited " + rc);
++            }
++            byte[] out = proc.getInputStream().readNBytes(MAX_ANSWER + 1);
++            String answer = new String(out, StandardCharsets.UTF_8);
++            if (answer.endsWith("\n")) {
++                answer = answer.substring(0, answer.length() - 1);
++            }
++            if (out.length > MAX_ANSWER || answer.isEmpty() || answer.indexOf('\n') >= 0
++                    || !answer.startsWith("/") || !Files.isRegularFile(Path.of(answer))) {
++                return fallBack(path, resolver + " answered something that is not an existing absolute path");
++            }
++            return answer;
++        } catch (InterruptedException e) {
++            proc.destroyForcibly();
++            Thread.currentThread().interrupt();
++            return fallBack(path, "interrupted while asking " + resolver);
++        } catch (IOException | RuntimeException e) {
++            return fallBack(path, "could not read " + resolver + "'s answer (" + e.getMessage() + ")");
++        }
++    }
++
++    private String fallBack(String path, String why) {
++        if (logged.add(path)) {
++            c.log().println("refit: " + why + " for " + path + "; loading it unchanged");
++        }
++        return path;
++    }
++}
