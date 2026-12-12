@@ -18,6 +18,8 @@
 #            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/smoke-runtime.sh --network, where 77 is a
 #              failure: on this box the JDK must run;
 #            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/zgc-reserve-mavericks.sh, ZGC started 400 times;
+#            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/refit-hook-mavericks.sh, a JNI and an FFM load
+#              take a stand-in refit-resolve's answer (PORT.md ruling R69);
 #            JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/smoke-gui.sh, headful under a console login;
 #              its 77 (no window server, as in the mavericks-vm guest) is reported and passes;
 #            java-25 -version and javac-25 -version from /usr/local/mavergreen/bin;
@@ -114,6 +116,10 @@ rc=0
 JDK_HOME="$prefix" sh "$here/zgc-reserve-mavericks.sh" || rc=$?
 [ "$rc" -eq 0 ] || fail "zgc-reserve-mavericks exited $rc (77 is a failure on this box)"
 echo "ok zgc-reserve-mavericks"
+rc=0
+JDK_HOME="$prefix" sh "$here/refit-hook-mavericks.sh" || rc=$?
+[ "$rc" -eq 0 ] || fail "refit-hook-mavericks exited $rc (77 is a failure on this box)"
+echo "ok refit-hook-mavericks"
 # spec: PORT.md ruling R60 -- a window needs a console login, which the guest has not; smoke-gui says so
 rc=0
 JDK_HOME="$prefix" sh "$here/smoke-gui.sh" || rc=$?
