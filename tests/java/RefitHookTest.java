@@ -41,6 +41,9 @@ public class RefitHookTest {
         run("concurrentLoadsAskOnce", RefitHookTest::concurrentLoadsAskOnce);
         run("pathWithSpacesRoundTrips", RefitHookTest::pathWithSpacesRoundTrips);
         run("reentrantCallReturnsInput", RefitHookTest::reentrantCallReturnsInput);
+        run("interruptIsNotCached", RefitHookTest::interruptIsNotCached);
+        run("twoOriginalsOneAnswerFallsBack", RefitHookTest::twoOriginalsOneAnswerFallsBack);
+        run("timeoutSendsTermFirst", RefitHookTest::timeoutSendsTermFirst);
         if (failures > 0) {
             System.out.println("FAIL: refit-hook (" + failures + " of " + cases + " cases)");
             System.exit(1);
@@ -287,5 +290,36 @@ public class RefitHookTest {
         MavergreenRefit.withAsking(() -> got[0] = r.resolveWith(in));
         check(in.equals(got[0]), "returned the input");
         check(w.calls() == 0, "resolver not run, ran " + w.calls());
+    }
+
+    static void interruptIsNotCached() throws Exception {
+        World w = new World(ANSWER);
+        String in = w.machO("libfoo.dylib");
+        String fixed = w.machO("libfoo-fixed.dylib");
+        Thread.currentThread().interrupt();
+        String got = w.resolve(in);
+        boolean stillInterrupted = Thread.interrupted();
+        check(fixed.equals(got), "a pending interrupt does not stop the question, got " + got);
+        check(stillInterrupted, "the interrupt is still pending afterwards");
+    }
+
+    static void twoOriginalsOneAnswerFallsBack() throws Exception {
+        World w = new World("echo '" + "@FIXED@" + "'");
+        String a = w.machO("a/libfoo.dylib");
+        String b = w.machO("b/libfoo.dylib");
+        String fixed = w.machO("libfoo-fixed.dylib");
+        Files.writeString(w.resolver, Files.readString(w.resolver).replace("@FIXED@", fixed));
+        check(fixed.equals(w.resolve(a)), "the first original gets the answer");
+        check(b.equals(w.resolve(b)), "a second original given the same answer loads unchanged");
+        check(w.logLines().size() == 1 && w.logLines().get(0).contains(b), "one log line naming it, got " + w.logLines());
+    }
+
+    static void timeoutSendsTermFirst() throws Exception {
+        Path marker = tmp.resolve("term-" + System.nanoTime());
+        World w = new World("trap 'echo term > \"" + marker + "\"; exit 1' TERM\nwhile :; do sleep 1; done");
+        w.timeout = Duration.ofSeconds(1);
+        String in = w.machO("libfoo.dylib");
+        check(in.equals(w.resolve(in)), "returned the input");
+        check(Files.exists(marker), "the resolver got SIGTERM and could clean up");
     }
 }

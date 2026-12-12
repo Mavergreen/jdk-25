@@ -9,6 +9,7 @@
 #     JNI, stand-in answers   -> fixed      FFM, stand-in answers -> fixed
 #     JNI, stand-in exits 3   -> orig       JNI, no resolver      -> orig
 #     JNI, -Dmavergreen.refit=false with the answering stand-in -> orig
+#     JNI and FFM, stand-in answers a file dyld cannot load    -> orig (the original is tried next)
 #   Exit 0 when all pass, 1 when one fails, 2 on bad usage or no sudo -n, 77 off Mac OS X 10.9 or with
 #   JDK_HOME unset.
 set -eu
@@ -37,6 +38,7 @@ trap 'exit 1' HUP INT TERM
 mkdir -p "$T/orig" "$T/fixed"
 cp "$JDK_HOME/lib/libj2pcsc.dylib" "$T/orig/libfixture.dylib"
 cp "$JDK_HOME/lib/libj2gss.dylib" "$T/fixed/libfixture.dylib"
+mkdir -p "$T/broken"; echo 'not a Mach-O file' > "$T/broken/libfixture.dylib"
 
 stand_in() {
   printf '#!/bin/sh\n%s\n' "$1" > "$T/stand-in"
@@ -57,10 +59,13 @@ stand_in "echo '$T/fixed/libfixture.dylib'"
 expect fixed "JNI, stand-in answers" "" jni
 expect fixed "FFM, stand-in answers" "" ffm
 expect orig "JNI, -Dmavergreen.refit=false" -Dmavergreen.refit=false jni
+stand_in "echo '$T/broken/libfixture.dylib'"
+expect orig "JNI, stand-in answers a file that will not load" "" jni
+expect orig "FFM, stand-in answers a file that will not load" "" ffm
 stand_in "exit 3"
 expect orig "JNI, stand-in exits 3" "" jni
 sudo -n rm -f "$resolver"
 expect orig "JNI, no resolver" "" jni
 
-if [ "$failed" -ne 0 ]; then echo "FAIL refit-hook-mavericks: $failed of 5 cases" >&2; exit 1; fi
-echo "PASS: refit-hook-mavericks (5 cases)"
+if [ "$failed" -ne 0 ]; then echo "FAIL refit-hook-mavericks: $failed of 7 cases" >&2; exit 1; fi
+echo "PASS: refit-hook-mavericks (7 cases)"
