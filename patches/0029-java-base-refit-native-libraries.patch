@@ -9,7 +9,7 @@ Exit: none while refit exists; delete it with refit.
 
 --- /dev/null
 +++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,256 @@
 +/*
 + * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
 + * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
@@ -43,11 +43,13 @@ Exit: none while refit exists; delete it with refit.
 +
 +    private static final int NOT_MINE = 3;
 +    private static final int MAX_ANSWER = 4096;
++    private static final long TERM_GRACE_MILLIS = 2000;
 +    private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
 +
 +    private final Config c;
 +    private final Map<Key, String> answers = new ConcurrentHashMap<>();
 +    private final Set<String> logged = ConcurrentHashMap.newKeySet();
++    private final Map<String, Key> answeredFor = new ConcurrentHashMap<>();
 +
 +    MavergreenRefit(Config c) {
 +        this.c = c;
@@ -57,7 +59,7 @@ Exit: none while refit exists; delete it with refit.
 +        static final MavergreenRefit INSTANCE = new MavergreenRefit(new Config(
 +                StaticProperty.osVersion(), StaticProperty.javaHome(),
 +                Path.of("/usr/local/mavergreen/bin/refit-resolve"), Path.of("/usr/local/mavergreen"), 0,
-+                Duration.ofSeconds(30), !"false".equals(System.getProperty("mavergreen.refit")),
++                Duration.ofSeconds(120), !"false".equals(System.getProperty("mavergreen.refit")),
 +                true, System.err));
 +    }
 +
@@ -80,6 +82,15 @@ Exit: none while refit exists; delete it with refit.
 +            return Holder.INSTANCE.resolveWith(path);
 +        } catch (Throwable t) {
 +            return path;
++        }
++    }
++
++    /** Says once that refit's answer for {@code original} would not load, so the original is loading. */
++    static void answerFailed(String original, String answer) {
++        try {
++            Holder.INSTANCE.fallBack(original, answer + " would not load");
++        } catch (Throwable t) {
++            // the original loads regardless
 +        }
 +    }
 +
@@ -116,7 +127,17 @@ Exit: none while refit exists; delete it with refit.
 +            }
 +            Map<String, Object> a = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime");
 +            Key k = new Key(a.get("dev"), a.get("ino"), (Long) a.get("size"), a.get("lastModifiedTime"));
-+            return answers.computeIfAbsent(k, key -> ask(path));
++            String answer = answers.computeIfAbsent(k, key -> ask(path));
++            if (answer.equals(path)) {
++                return path;
++            }
++            // One fixed file per original: dyld would make two originals given the same answer one image,
++            // which JNI's one-class-loader rule and each loader's unload never expect.
++            Key first = answeredFor.putIfAbsent(answer, k);
++            if (first != null && !first.equals(k)) {
++                return fallBack(path, "the answer " + answer + " was already given for another library");
++            }
++            return answer;
 +        } catch (IOException | RuntimeException e) {
 +            return path;
 +        } finally {
@@ -190,8 +211,11 @@ Exit: none while refit exists; delete it with refit.
 +            return fallBack(path, "could not run " + resolver + " (" + e.getMessage() + ")");
 +        }
 +        try {
-+            if (!proc.waitFor(c.timeout().toMillis(), TimeUnit.MILLISECONDS)) {
-+                proc.destroyForcibly();
++            if (!waitUninterruptibly(proc, c.timeout().toMillis())) {
++                proc.destroy();
++                if (!waitUninterruptibly(proc, TERM_GRACE_MILLIS)) {
++                    proc.destroyForcibly();
++                }
 +                return fallBack(path, resolver + " took longer than " + c.timeout().toSeconds() + " s");
 +            }
 +            int rc = proc.exitValue();
@@ -211,12 +235,27 @@ Exit: none while refit exists; delete it with refit.
 +                return fallBack(path, resolver + " answered something that is not an existing absolute path");
 +            }
 +            return answer;
-+        } catch (InterruptedException e) {
-+            proc.destroyForcibly();
-+            Thread.currentThread().interrupt();
-+            return fallBack(path, "interrupted while asking " + resolver);
 +        } catch (IOException | RuntimeException e) {
 +            return fallBack(path, "could not read " + resolver + "'s answer (" + e.getMessage() + ")");
++        }
++    }
++
++    /** Like Process.waitFor(timeout), but a pending or arriving interrupt neither cuts it short nor is lost. */
++    private static boolean waitUninterruptibly(Process proc, long millis) {
++        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
++        boolean interrupted = false;
++        try {
++            while (true) {
++                try {
++                    return proc.waitFor(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
++                } catch (InterruptedException e) {
++                    interrupted = true;
++                }
++            }
++        } finally {
++            if (interrupted) {
++                Thread.currentThread().interrupt();
++            }
 +        }
 +    }
 +
@@ -229,23 +268,35 @@ Exit: none while refit exists; delete it with refit.
 +}
 --- a/src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java
 +++ b/src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java
-@@ -318,7 +318,7 @@
+@@ -318,6 +318,14 @@
                  throw new InternalError("Native library " + name + " has been loaded");
              }
  
--            return load(this, name, isBuiltin, throwExceptionIfFail());
-+            return load(this, MavergreenRefit.resolve(name), isBuiltin, throwExceptionIfFail());
++            // Mavergreen: on 10.9, refit's fixed copy first (PORT.md ruling R69), then the original
++            String refit = MavergreenRefit.resolve(name);
++            if (!refit.equals(name)) {
++                if (load(this, refit, isBuiltin, false)) {
++                    return true;
++                }
++                MavergreenRefit.answerFailed(name, refit);
++            }
+             return load(this, name, isBuiltin, throwExceptionIfFail());
          }
  
-         private boolean throwExceptionIfFail() {
 --- a/src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java
 +++ b/src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java
-@@ -168,7 +168,7 @@
+@@ -168,6 +168,14 @@
              if (handle != 0) {
                  throw new InternalError("Native library " + name + " has been loaded");
              }
--            return load0(this, name);
-+            return load0(this, MavergreenRefit.resolve(name));
++            // Mavergreen: on 10.9, refit's fixed copy first (PORT.md ruling R69), then the original
++            String refit = MavergreenRefit.resolve(name);
++            if (!refit.equals(name)) {
++                if (load0(this, refit)) {
++                    return true;
++                }
++                MavergreenRefit.answerFailed(name, refit);
++            }
+             return load0(this, name);
          }
  
-         /*
