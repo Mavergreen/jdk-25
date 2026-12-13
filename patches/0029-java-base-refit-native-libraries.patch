@@ -9,7 +9,7 @@ Exit: none while refit exists; delete it with refit.
 
 --- /dev/null
 +++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,389 @@
 +/*
 + * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
 + * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
@@ -28,8 +28,10 @@ Exit: none while refit exists; delete it with refit.
 +import java.time.Duration;
 +import java.util.Map;
 +import java.util.Set;
++import java.util.concurrent.CompletableFuture;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.concurrent.TimeUnit;
++import java.util.function.Supplier;
 +
 +import jdk.internal.misc.VM;
 +import jdk.internal.util.StaticProperty;
@@ -37,9 +39,16 @@ Exit: none while refit exists; delete it with refit.
 +final class MavergreenRefit {
 +
 +    record Config(String osVersion, String javaHome, Path resolver, Path trustRoot, int trustedUid,
-+                  Duration timeout, boolean enabled, boolean booted, PrintStream log) {}
++                  long ownUid, String userHome, String tmpDir,
++                  Duration timeout, boolean enabled, boolean booted, Supplier<PrintStream> log) {}
 +
-+    private record Key(Object dev, Object ino, long size, Object mtime) {}
++    /** A library file's identity: refit's answer for it stands until the file changes. */
++    record Key(Object dev, Object ino, long size, Object mtime) {
++        static Key of(Path p) throws IOException {
++            Map<String, Object> a = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime");
++            return new Key(a.get("dev"), a.get("ino"), (Long) a.get("size"), a.get("lastModifiedTime"));
++        }
++    }
 +
 +    private static final int NOT_MINE = 3;
 +    private static final int MAX_ANSWER = 4096;
@@ -47,7 +56,7 @@ Exit: none while refit exists; delete it with refit.
 +    private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
 +
 +    private final Config c;
-+    private final Map<Key, String> answers = new ConcurrentHashMap<>();
++    private final Map<Key, CompletableFuture<String>> answers = new ConcurrentHashMap<>();
 +    private final Set<String> logged = ConcurrentHashMap.newKeySet();
 +    private final Map<String, Key> answeredFor = new ConcurrentHashMap<>();
 +
@@ -56,11 +65,15 @@ Exit: none while refit exists; delete it with refit.
 +    }
 +
 +    private static final class Holder {
-+        static final MavergreenRefit INSTANCE = new MavergreenRefit(new Config(
-+                StaticProperty.osVersion(), StaticProperty.javaHome(),
++        static final MavergreenRefit INSTANCE = new MavergreenRefit(productionConfig());
++    }
++
++    static Config productionConfig() {
++        return new Config(StaticProperty.osVersion(), StaticProperty.javaHome(),
 +                Path.of("/usr/local/mavergreen/bin/refit-resolve"), Path.of("/usr/local/mavergreen"), 0,
++                VM.geteuid(), StaticProperty.userHome(), StaticProperty.javaIoTmpDir(),
 +                Duration.ofSeconds(120), !"false".equals(System.getProperty("mavergreen.refit")),
-+                true, System.err));
++                true, () -> System.err);
 +    }
 +
 +    /** The path to load in place of {@code path}: refit's answer, or {@code path} itself. Never throws. */
@@ -94,17 +107,6 @@ Exit: none while refit exists; delete it with refit.
 +        }
 +    }
 +
-+    /** Runs {@code r} as though this thread were already asking refit (for tests). */
-+    static void withAsking(Runnable r) {
-+        Boolean was = ASKING.get();
-+        ASKING.set(Boolean.TRUE);
-+        try {
-+            r.run();
-+        } finally {
-+            ASKING.set(was);
-+        }
-+    }
-+
 +    String resolveWith(String path) {
 +        if (!c.enabled() || !c.booted() || ASKING.get() != null) {
 +            return path;
@@ -115,19 +117,18 @@ Exit: none while refit exists; delete it with refit.
 +        if (path == null || !path.startsWith("/")) {
 +            return path;
 +        }
-+        Path p = Path.of(path).normalize();
-+        if (c.javaHome() != null && p.startsWith(Path.of(c.javaHome()).normalize())) {
-+            return path;
-+        }
-+        Boolean was = ASKING.get();
++        // Asking from here on: even making a Path can reach a file system provider that loads a library.
 +        ASKING.set(Boolean.TRUE);
 +        try {
++            Path p = Path.of(path).normalize();
++            if (c.javaHome() != null && p.startsWith(Path.of(c.javaHome()).normalize())) {
++                return path;
++            }
 +            if (!isMachO(path)) {
 +                return path;
 +            }
-+            Map<String, Object> a = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime");
-+            Key k = new Key(a.get("dev"), a.get("ino"), (Long) a.get("size"), a.get("lastModifiedTime"));
-+            String answer = answers.computeIfAbsent(k, key -> ask(path));
++            Key k = Key.of(p);
++            String answer = answerFor(k, path);
 +            if (answer.equals(path)) {
 +                return path;
 +            }
@@ -141,8 +142,27 @@ Exit: none while refit exists; delete it with refit.
 +        } catch (IOException | RuntimeException e) {
 +            return path;
 +        } finally {
-+            ASKING.set(was);
++            ASKING.remove();
 +        }
++    }
++
++    /**
++     * The answer for {@code k}, asked once per file however many threads load it. No lock is held while
++     * the resolver runs, so a slow answer for one library holds up only the loads of that library.
++     */
++    private String answerFor(Key k, String path) {
++        CompletableFuture<String> mine = new CompletableFuture<>();
++        CompletableFuture<String> theirs = answers.putIfAbsent(k, mine);
++        if (theirs != null) {
++            return theirs.join(); // join() waits through interrupts and keeps them
++        }
++        String answer = path;
++        try {
++            answer = ask(path);
++        } finally {
++            mine.complete(answer);
++        }
++        return answer;
 +    }
 +
 +    private static boolean isMachO(String path) throws IOException {
@@ -166,7 +186,8 @@ Exit: none while refit exists; delete it with refit.
 +            Path root = c.trustRoot().toRealPath();
 +            Path real = c.resolver().toRealPath();
 +            Path dir = c.resolver().getParent().toRealPath();
-+            if (!trusted(real) || !trustedUpTo(real.getParent(), root) || !trustedUpTo(dir, root)) {
++            if (!trusted(real) || !trustedUpTo(real.getParent(), root) || !trustedUpTo(dir, root)
++                    || !safeAbove(root)) {
 +                return null;
 +            }
 +            return real;
@@ -189,6 +210,33 @@ Exit: none while refit exists; delete it with refit.
 +        }
 +    }
 +
++    /** macOS's wheel (only root, by default) and admin (sudo, by default) groups: root already. */
++    private static final int WHEEL = 0, ADMIN = 80;
++
++    /**
++     * Whether no one but root and this JVM's own user can swap the trust root out from under it between
++     * the trust check and the exec: every directory above it is theirs, and writable by no one else
++     * (a group-writable /usr/local whose group is wheel or admin counts, as their members are root
++     * already) unless sticky, as /tmp is, where no one else may rename or remove what is not theirs.
++     */
++    private boolean safeAbove(Path root) throws IOException {
++        for (Path d = root.getParent(); d != null; d = d.getParent()) {
++            Map<String, Object> a = Files.readAttributes(d, "unix:uid,gid,mode", LinkOption.NOFOLLOW_LINKS);
++            int uid = (Integer) a.get("uid");
++            int gid = (Integer) a.get("gid");
++            int mode = (Integer) a.get("mode");
++            if (uid != 0 && uid != c.ownUid()) {
++                return false;
++            }
++            boolean sticky = (mode & 01000) != 0;
++            boolean groupWrites = (mode & 0020) != 0 && gid != WHEEL && gid != ADMIN;
++            if (!sticky && ((mode & 0002) != 0 || groupWrites)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
 +    private boolean trusted(Path p) throws IOException {
 +        Map<String, Object> a = Files.readAttributes(p, "unix:uid,mode", LinkOption.NOFOLLOW_LINKS);
 +        return (Integer) a.get("uid") == c.trustedUid() && ((Integer) a.get("mode") & 0022) == 0;
@@ -204,11 +252,26 @@ Exit: none while refit exists; delete it with refit.
 +            ProcessBuilder pb = new ProcessBuilder(resolver.toString(), "v1", path);
 +            pb.environment().clear();
 +            pb.environment().put("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
++            if (c.userHome() != null) {
++                pb.environment().put("HOME", c.userHome());
++            }
++            if (c.tmpDir() != null) {
++                pb.environment().put("TMPDIR", c.tmpDir());
++            }
 +            pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
 +            pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 +            proc = pb.start();
 +        } catch (IOException | RuntimeException e) {
 +            return fallBack(path, "could not run " + resolver + " (" + e.getMessage() + ")");
++        }
++        Output out = new Output(proc);
++        try {
++            Thread reader = new Thread(null, out, "refit-resolve answer", 0, false);
++            reader.setDaemon(true);
++            reader.start();
++        } catch (RuntimeException | Error e) {
++            proc.destroyForcibly();
++            return fallBack(path, "could not read " + resolver + "'s answer (" + e + ")");
 +        }
 +        try {
 +            if (!waitUninterruptibly(proc, c.timeout().toMillis())) {
@@ -218,6 +281,9 @@ Exit: none while refit exists; delete it with refit.
 +                }
 +                return fallBack(path, resolver + " took longer than " + c.timeout().toSeconds() + " s");
 +            }
++            if (out.flooded) {
++                return fallBack(path, resolver + " answered more than " + MAX_ANSWER + " bytes");
++            }
 +            int rc = proc.exitValue();
 +            if (rc == NOT_MINE) {
 +                return path;
@@ -225,18 +291,85 @@ Exit: none while refit exists; delete it with refit.
 +            if (rc != 0) {
 +                return fallBack(path, resolver + " exited " + rc);
 +            }
-+            byte[] out = proc.getInputStream().readNBytes(MAX_ANSWER + 1);
-+            String answer = new String(out, StandardCharsets.UTF_8);
++            byte[] bytes = out.await(TERM_GRACE_MILLIS);
++            if (bytes == null) {
++                return fallBack(path, resolver + " exited but left its output open");
++            }
++            String answer = new String(bytes, StandardCharsets.UTF_8);
 +            if (answer.endsWith("\n")) {
 +                answer = answer.substring(0, answer.length() - 1);
 +            }
-+            if (out.length > MAX_ANSWER || answer.isEmpty() || answer.indexOf('\n') >= 0
++            if (bytes.length > MAX_ANSWER || answer.isEmpty() || answer.indexOf('\n') >= 0
 +                    || !answer.startsWith("/") || !Files.isRegularFile(Path.of(answer))) {
 +                return fallBack(path, resolver + " answered something that is not an existing absolute path");
 +            }
 +            return answer;
 +        } catch (IOException | RuntimeException e) {
 +            return fallBack(path, "could not read " + resolver + "'s answer (" + e.getMessage() + ")");
++        }
++    }
++
++    /**
++     * The resolver's answer, read while it runs: a resolver that writes more than an answer could be
++     * is stopped at once instead of filling the pipe and blocking until the timeout.
++     */
++    private static final class Output implements Runnable {
++        private final Process proc;
++        volatile boolean flooded;
++        private boolean done;
++        private byte[] bytes;
++        private IOException failure;
++
++        Output(Process proc) {
++            this.proc = proc;
++        }
++
++        @Override
++        public void run() {
++            byte[] b = null;
++            IOException x = null;
++            try (InputStream in = proc.getInputStream()) {
++                b = in.readNBytes(MAX_ANSWER + 1);
++                if (b.length > MAX_ANSWER) {
++                    flooded = true;
++                    proc.destroy();
++                }
++            } catch (IOException e) {
++                x = e;
++            }
++            synchronized (this) {
++                bytes = b;
++                failure = x;
++                done = true;
++                notifyAll();
++            }
++        }
++
++        /** What was read, once the output closes, or null if it is still open after {@code millis}; keeps interrupts. */
++        synchronized byte[] await(long millis) throws IOException {
++            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
++            boolean interrupted = false;
++            try {
++                while (!done) {
++                    long left = deadline - System.nanoTime();
++                    if (left <= 0) {
++                        return null;
++                    }
++                    try {
++                        TimeUnit.NANOSECONDS.timedWait(this, left);
++                    } catch (InterruptedException e) {
++                        interrupted = true;
++                    }
++                }
++                if (failure != null) {
++                    throw failure;
++                }
++                return bytes;
++            } finally {
++                if (interrupted) {
++                    Thread.currentThread().interrupt();
++                }
++            }
 +        }
 +    }
 +
@@ -261,7 +394,7 @@ Exit: none while refit exists; delete it with refit.
 +
 +    private String fallBack(String path, String why) {
 +        if (logged.add(path)) {
-+            c.log().println("refit: " + why + " for " + path + "; loading it unchanged");
++            c.log().get().println("refit: " + why + " for " + path + "; loading it unchanged");
 +        }
 +        return path;
 +    }

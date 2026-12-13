@@ -621,9 +621,11 @@ that every cited one is defined here). Each says what was decided, why, and what
   fixes change without a JDK rebuild (spec `.superpowers/specs/2026-12-09-native-refit-design.md`).
   The contract: on Mac OS X 10.9 only, once the VM has booted, for an absolute path outside
   `java.home` whose file starts with a Mach-O or fat magic, `NativeLibraries` (JNI) and
-  `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/refit-resolve v1 <path>` with an empty
-  environment (refit finds the user's home and temp directory itself) and a 120 s timeout, after
+  `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/refit-resolve v1 <path>` with only `PATH`,
+  `HOME` (`user.home`) and `TMPDIR` (`java.io.tmpdir`) set, and a 120 s timeout, after
   which it gets SIGTERM and, 2 s later, SIGKILL; an interrupt neither cuts the wait short nor is lost.
+  Its stdout is read while it runs: more than 4096 bytes stops it at once, and output still open 2 s
+  after it exits (a background child holding it) counts as a bad answer.
   Exit 0 with one existing absolute path on stdout loads that path, and if dyld will not load it the
   original loads instead; exit 3 loads the original; anything else, a timeout or a bad answer loads
   the original and logs one line on stderr, once per path per JVM. Refit answers a distinct file for
@@ -631,8 +633,11 @@ that every cited one is defined here). Each says what was decided, why, and what
   one-class-loader rule and each loader's unload never expect, so the hook loads the second original
   unchanged and logs it. The resolver runs only when it, after resolving
   symlinks, and every directory from `/usr/local/mavergreen` down to it are owned by root and not
-  group- or world-writable; otherwise it is skipped silently. Answers are cached per JVM by (device,
-  inode, size, mtime). `-Dmavergreen.refit=false` turns it off. 10.9 only: a newer macOS runs the
+  group- or world-writable, and every directory above `/usr/local/mavergreen` is owned by root or by
+  the JVM's own user and writable by no one else unless sticky (macOS's wheel and admin groups count
+  as root, so dimmit's and Homebrew's group-writable `/usr/local` pass); otherwise it is skipped silently.
+  Answers are cached per JVM by (device, inode, size, mtime), and no lock is held while a resolver
+  runs, so one slow library holds up only its own loads. `-Dmavergreen.refit=false` turns it off. 10.9 only: a newer macOS runs the
   originals, and asking there would only cost a process start. Libraries that native code opens
   itself (LWJGL's GLFW and OpenAL, JNA's `Native.load`) are out of scope for now (the maintainer's
   scope A, 2026-12-09); the `v1` contract leaves room for a later `dlopen` hook. Without refit
@@ -640,5 +645,6 @@ that every cited one is defined here). Each says what was decided, why, and what
   refit has a release. `tests/refit-hook-test.sh` checks the decisions on any JDK 25, and
   `tests/refit-hook-mavericks.sh`, from `tests/smoke-mavericks.sh`, checks a JNI and an FFM load on
   10.9 against a stand-in resolver. Cost: one java.base patch and a process start per new library
-  the first time a JVM loads it. The trust check and the exec are not atomic (Java has no `fexecve`):
-  a user who can write `/usr/local` could race a swap between them. Exit: none while refit exists; delete `patches/0029` with refit.
+  the first time a JVM loads it. The trust check and the exec are not atomic (Java has no `fexecve`),
+  so only root and the JVM's own user may be able to swap anything on the way, and neither gains by
+  it. Exit: none while refit exists; delete `patches/0029` with refit.

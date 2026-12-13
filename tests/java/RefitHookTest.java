@@ -21,7 +21,9 @@ public class RefitHookTest {
     static int cases, failures;
 
     public static void main(String[] args) throws Exception {
-        tmp = Files.createTempDirectory("refit-hook").toRealPath();
+        // /tmp, not java.io.tmpdir: the hook trusts nothing below a directory others can write without
+        // the sticky bit, and a per-user temp directory can be one; /tmp is sticky on macOS and Linux alike
+        tmp = Files.createTempDirectory(Path.of("/tmp"), "refit-hook").toRealPath();
         uid = (Integer) Files.getAttribute(tmp, "unix:uid");
         run("notTenNineIsUnchanged", RefitHookTest::notTenNineIsUnchanged);
         run("insideJavaHomeIsUnchanged", RefitHookTest::insideJavaHomeIsUnchanged);
@@ -44,6 +46,13 @@ public class RefitHookTest {
         run("interruptIsNotCached", RefitHookTest::interruptIsNotCached);
         run("twoOriginalsOneAnswerFallsBack", RefitHookTest::twoOriginalsOneAnswerFallsBack);
         run("timeoutSendsTermFirst", RefitHookTest::timeoutSendsTermFirst);
+        run("floodedAnswerFallsBackAtOnce", RefitHookTest::floodedAnswerFallsBackAtOnce);
+        run("outputLeftOpenFallsBack", RefitHookTest::outputLeftOpenFallsBack);
+        run("resolverGetsHomeAndTmpdir", RefitHookTest::resolverGetsHomeAndTmpdir);
+        run("ancestorOwnedByAnotherUserIsSkipped", RefitHookTest::ancestorOwnedByAnotherUserIsSkipped);
+        run("writableAncestorIsSkipped", RefitHookTest::writableAncestorIsSkipped);
+        run("slowLibraryHoldsUpNoOther", RefitHookTest::slowLibraryHoldsUpNoOther);
+        run("logFollowsSetErr", RefitHookTest::logFollowsSetErr);
         if (failures > 0) {
             System.out.println("FAIL: refit-hook (" + failures + " of " + cases + " cases)");
             System.exit(1);
@@ -64,6 +73,20 @@ public class RefitHookTest {
         }
     }
 
+    /** Runs {@code r} as though this thread were already asking refit: MavergreenRefit ships no hook for it. */
+    @SuppressWarnings("unchecked")
+    static void withAsking(Runnable r) throws Exception {
+        java.lang.reflect.Field f = MavergreenRefit.class.getDeclaredField("ASKING");
+        f.setAccessible(true);
+        ThreadLocal<Boolean> asking = (ThreadLocal<Boolean>) f.get(null);
+        asking.set(Boolean.TRUE);
+        try {
+            r.run();
+        } finally {
+            asking.remove();
+        }
+    }
+
     static void check(boolean ok, String what) {
         if (!ok) throw new AssertionError(what);
     }
@@ -74,12 +97,16 @@ public class RefitHookTest {
         final ByteArrayOutputStream log = new ByteArrayOutputStream();
         String osVersion = "10.9.5", javaHome = "/no/such/java/home";
         int trustedUid = uid;
+        long ownUid = uid;
+        String userHome = "/no/such/home", tmpDir = "/no/such/tmp";
         Duration timeout = Duration.ofSeconds(10);
         boolean enabled = true, booted = true;
         MavergreenRefit refit;
 
-        World(String body) throws Exception {
-            root = Files.createTempDirectory(tmp, "w");
+        World(String body) throws Exception { this(body, tmp); }
+
+        World(String body, Path parent) throws Exception {
+            root = Files.createTempDirectory(parent, "w");
             Files.createDirectory(root.resolve("bin"));
             resolver = root.resolve("bin/refit-resolve");
             rec = root.resolve("rec");
@@ -91,8 +118,9 @@ public class RefitHookTest {
 
         MavergreenRefit refit() {
             if (refit == null) {
+                PrintStream ps = new PrintStream(log, true, StandardCharsets.UTF_8);
                 refit = new MavergreenRefit(new MavergreenRefit.Config(osVersion, javaHome, resolver, root,
-                        trustedUid, timeout, enabled, booted, new PrintStream(log, true, StandardCharsets.UTF_8)));
+                        trustedUid, ownUid, userHome, tmpDir, timeout, enabled, booted, () -> ps));
             }
             return refit;
         }
@@ -287,7 +315,7 @@ public class RefitHookTest {
         w.machO("libfoo-fixed.dylib");
         MavergreenRefit r = w.refit();
         String[] got = new String[1];
-        MavergreenRefit.withAsking(() -> got[0] = r.resolveWith(in));
+        withAsking(() -> got[0] = r.resolveWith(in));
         check(in.equals(got[0]), "returned the input");
         check(w.calls() == 0, "resolver not run, ran " + w.calls());
     }
@@ -321,5 +349,119 @@ public class RefitHookTest {
         String in = w.machO("libfoo.dylib");
         check(in.equals(w.resolve(in)), "returned the input");
         check(Files.exists(marker), "the resolver got SIGTERM and could clean up");
+    }
+
+    static long millisFor(Runnable r) {
+        long t0 = System.nanoTime();
+        r.run();
+        return (System.nanoTime() - t0) / 1_000_000;
+    }
+
+    static void floodedAnswerFallsBackAtOnce() throws Exception {
+        World w = new World("head -c 1048576 /dev/zero\n" + ANSWER);
+        w.timeout = Duration.ofSeconds(8);
+        String in = w.machO("libfoo.dylib");
+        w.machO("libfoo-fixed.dylib");
+        String[] got = new String[1];
+        long ms = millisFor(() -> got[0] = w.resolve(in));
+        check(in.equals(got[0]), "returned the input, got " + got[0]);
+        check(ms < 4000, "back well before the 8 s timeout, took " + ms + " ms");
+        check(w.logLines().size() == 1, "one log line, got " + w.logLines());
+    }
+
+    static void outputLeftOpenFallsBack() throws Exception {
+        // the background sleep inherits stdout, so it stays open after the resolver exits
+        World w = new World("sleep 8 &\n" + ANSWER);
+        w.timeout = Duration.ofSeconds(20);
+        String in = w.machO("libfoo.dylib");
+        w.machO("libfoo-fixed.dylib");
+        String[] got = new String[1];
+        long ms = millisFor(() -> got[0] = w.resolve(in));
+        check(in.equals(got[0]), "returned the input, got " + got[0]);
+        check(ms < 6000, "back soon after the resolver exits, took " + ms + " ms");
+        check(w.logLines().size() == 1, "one log line, got " + w.logLines());
+    }
+
+    static void resolverGetsHomeAndTmpdir() throws Exception {
+        World w = new World(null);
+        Path env = w.root.resolve("env");
+        Files.writeString(w.resolver, "#!/bin/sh\nenv > '" + env + "'\n" + ANSWER + "\n");
+        Files.setPosixFilePermissions(w.resolver, PosixFilePermissions.fromString("rwxr-xr-x"));
+        String in = w.machO("libfoo.dylib");
+        w.machO("libfoo-fixed.dylib");
+        w.resolve(in);
+        List<String> got = new ArrayList<>();
+        for (String l : Files.readAllLines(env)) {
+            String name = l.substring(0, Math.max(0, l.indexOf('=')));
+            if (!List.of("PWD", "SHLVL", "_", "OLDPWD").contains(name)) got.add(l);
+        }
+        got.sort(null);
+        List<String> want = List.of("HOME=/no/such/home", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR=/no/such/tmp");
+        check(want.equals(got), "PATH, HOME and TMPDIR only, got " + got);
+    }
+
+    static void ancestorOwnedByAnotherUserIsSkipped() throws Exception {
+        // the JVM runs as someone else (root, say): a directory above the trust root that this test's
+        // user owns could have the resolver swapped between its trust check and its exec
+        World w = new World(ANSWER);
+        w.ownUid = uid + 1;
+        w.machO("libfoo-fixed.dylib");
+        unchangedAndNotAsked(w, w.machO("libfoo.dylib"));
+    }
+
+    static void writableAncestorIsSkipped() throws Exception {
+        // world-writable, not sticky
+        Path open = Files.createTempDirectory(tmp, "o");
+        World a = new World(ANSWER, open);
+        Files.setPosixFilePermissions(open, PosixFilePermissions.fromString("rwxrwxrwx"));
+        // writable by a group that is not wheel or admin: this user's own (staff on macOS)
+        Path grouped = Files.createTempDirectory(tmp, "g");
+        World b = new World(ANSWER, grouped);
+        int gid = Integer.parseInt(new String(new ProcessBuilder("id", "-g").start().getInputStream().readAllBytes()).trim());
+        check(gid != 0 && gid != 80, "this test needs a user whose group is not wheel or admin, got " + gid);
+        Files.setAttribute(grouped, "unix:gid", gid);
+        Files.setPosixFilePermissions(grouped, PosixFilePermissions.fromString("rwxrwxr-x"));
+        for (World w : List.of(a, b)) {
+            w.machO("libfoo-fixed.dylib");
+            unchangedAndNotAsked(w, w.machO("libfoo.dylib"));
+        }
+    }
+
+    static void slowLibraryHoldsUpNoOther() throws Exception {
+        World w = new World("case \"$2\" in *slow*) sleep 4;; esac\n" + ANSWER);
+        // two files whose identities share a bin of a fresh ConcurrentHashMap (16 bins)
+        Path[] byBin = new Path[16];
+        Path slow = null, fast = null;
+        for (int i = 0; slow == null; i++) {
+            Path p = Path.of(w.machO("lib" + i + ".dylib"));
+            int h = MavergreenRefit.Key.of(p).hashCode();
+            int bin = (h ^ (h >>> 16)) & 15;
+            if (byBin[bin] == null) { byBin[bin] = p; } else { slow = byBin[bin]; fast = p; }
+        }
+        Path slowLib = Files.move(slow, w.root.resolve("libslow.dylib"));
+        Path fastLib = Files.move(fast, w.root.resolve("libfast.dylib"));
+        w.machO("libslow-fixed.dylib");
+        String fastFixed = w.machO("libfast-fixed.dylib");
+        MavergreenRefit r = w.refit();
+        Thread t = new Thread(() -> r.resolveWith(slowLib.toString()));
+        t.start();
+        for (int i = 0; i < 200 && w.calls() == 0; i++) Thread.sleep(10);
+        String[] got = new String[1];
+        long ms = millisFor(() -> got[0] = r.resolveWith(fastLib.toString()));
+        t.join();
+        check(fastFixed.equals(got[0]), "the fast library got its answer, got " + got[0]);
+        check(ms < 2500, "it did not wait for the slow one's 4 s, took " + ms + " ms");
+    }
+
+    static void logFollowsSetErr() throws Exception {
+        MavergreenRefit.Config c = MavergreenRefit.productionConfig();
+        PrintStream old = System.err;
+        PrintStream mine = new PrintStream(new ByteArrayOutputStream());
+        System.setErr(mine);
+        try {
+            check(c.log().get() == mine, "logs to System.err as it is when logging");
+        } finally {
+            System.setErr(old);
+        }
     }
 }

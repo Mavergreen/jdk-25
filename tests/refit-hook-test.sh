@@ -30,10 +30,16 @@ if [ -n "$patch" ]; then
        on && /^\+/ { print substr($0, 2); next }
        on { exit }' "$patch" > "$src/MavergreenRefit.java"
 fi
-cp "$MAVERICKS_ROOT/tests/java/RefitHookTest.java" "$src/"
+cp "$MAVERICKS_ROOT/tests/java/RefitHookTest.java" "$MAVERICKS_ROOT/tests/java/RefitRecursionProbe.java" "$src/"
 "$home/bin/javac" --patch-module "java.base=$T/src" -d "$T/out" "$src"/*.java > "$T/javac.out" 2>&1 \
   || { cat "$T/javac.out" >&2; fail "could not compile MavergreenRefit and RefitHookTest"; }
 # platform: Linux -- sun.jnu.encoding follows the locale there (UTF-8 on macOS always), and one case's path is not ASCII
 [ "$(uname -s)" = Linux ] && { LC_ALL=C.UTF-8; export LC_ALL; }
+rc=0
 "$home/bin/java" --patch-module "java.base=$T/out" --add-exports java.base/jdk.internal.loader=ALL-UNNAMED \
-  -m java.base/jdk.internal.loader.RefitHookTest
+  -m java.base/jdk.internal.loader.RefitHookTest || rc=1
+# spec: .superpowers/specs/2026-12-09-native-refit-design.md -- the hook never re-enters itself (RefitRecursionProbe.java)
+"$home/bin/java" --patch-module "java.base=$T/out" \
+  -Djava.nio.file.spi.DefaultFileSystemProvider='jdk.internal.loader.RefitRecursionProbe$Provider' \
+  -m java.base/jdk.internal.loader.RefitRecursionProbe || rc=1
+exit "$rc"
