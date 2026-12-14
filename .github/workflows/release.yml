@@ -283,6 +283,8 @@ jobs:
       #       smoke-mavericks fails where it is missing; only a `none` pin skips the leg
       - name: Fetch the pinned previous release's pkg for smoke-mavericks' upgrade leg
         run: sh scripts/fetch-previous-release.sh dist/previous
+      - name: Fetch the pkgs the JDK requires (binary-backports, and what it requires), in install order
+        run: sh scripts/fetch-requires.sh dist/requires
       - name: Install the pkg on Mac OS X 10.9, smoke it, and run the ${{ matrix.root }} jtreg subset against the installed JDK
         uses: Mavergreen/mavericks-vm@v1
         env:
@@ -300,6 +302,9 @@ jobs:
             sw_vers
             s=0
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; s=1; }
+            if [ "$s" -eq 0 ]; then
+              for p in dist/requires/*.pkg; do sudo -n /usr/sbin/installer -pkg "$p" -target / || { echo "installer refused $p"; s=1; break; }; done
+            fi
             if [ "$s" -eq 0 ]; then
               SMOKE_OUT="$PWD" sh tests/smoke-mavericks.sh "dist/jdk-$JDK_VERSION.pkg" || s=$?
               [ "$s" -eq 0 ] || { echo "tests/smoke-mavericks.sh exited $s (77, a skip, is a failure here)"; s=1; }

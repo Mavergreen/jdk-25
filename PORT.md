@@ -40,7 +40,7 @@ what, why on 10.9, provenance and exit.
 | `patches/0026-a11y-subrole-guards.patch` | menu-bar items and tab buttons report pre-10.12/10.13 roles (was `patches-gui/0007`) | never |
 | `patches/0027-build-supplied-link-opt-data.patch` | with `MAVERGREEN_LINK_OPT_DIR` set, the classlist and jli trace are copied from it, not generated on the build JDK (ruling R67) | upstream makes target link optimization data across operating systems |
 | `patches/0028-hotspot-zgc-reserve-fixed.patch` | ZGC reserves its heap with `mach_vm_map(VM_FLAGS_FIXED)`, never a hinted `mmap` 10.9 can ignore (ruling R68) | Recaulk's `mmap` honours a free hint on 10.9 |
-| `patches/0029-java-base-refit-native-libraries.patch` | on 10.9, a native library loaded from outside the JDK is offered to `refit-resolve`, and its answer is loaded (ruling R69) | none while refit exists; delete it with refit |
+| `patches/0029-java-base-binary-backports-native-libraries.patch` | on 10.9, a native library loaded from outside the JDK is offered to `binary-backports-resolve`, and its answer is loaded (ruling R69) | none while binary-backports exists; delete it with binary-backports |
 
 Not a patch: every target link takes clang22's own `libc++.a`, hidden, plus the system `libc++abi`
 (`-nostdlib++ -Wl,-load_hidden,<clang22>/lib/libc++.a -lc++abi` in `build/build-jdk.sh`'s
@@ -112,9 +112,9 @@ Hunks are numbered in the order they appear for each file in `mavericks.patch`.
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 1/2 | include `<dlfcn.h>` | Recaulk | `clonefile` | already in Recaulk (macports-legacy-support `clonefile.c`, returns `ENOTSUP`) |
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 2/2 | `clonefile` via `dlsym`, `ENOTSUP` when absent so `Files.copy` falls back | Recaulk | `clonefile` | already in Recaulk |
 | `src/java.base/macosx/native/libnio/fs/legacy_macos_fs.h` | 1/1 | new header: `futimens`/`utimensat`/`fchmodat` fallbacks over `futimes`/`utimes`/`lutimes`/`chmod`/`lchmod` | Recaulk | `futimens`, `utimensat`, `fchmodat` | already in Recaulk (macports-legacy-support `utimensat.c`, `atcalls.c`) |
-| `src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java` | 1/1 | new class: asks `/usr/local/mavergreen/bin/refit-resolve v1 PATH` for a 10.9-fixed copy, with the trust check, timeout and per-JVM cache | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
-| `src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java` | 1/1 | `NativeLibraryImpl.open()` loads `MavergreenRefit.resolve(name)` (JNI) | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
-| `src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java` | 1/1 | `RawNativeLibraryImpl.open()` loads `MavergreenRefit.resolve(name)` (FFM) | JDK-headless | `patches/0029-java-base-refit-native-libraries.patch` | none while refit exists |
+| `src/java.base/share/classes/jdk/internal/loader/MavergreenBinaryBackports.java` | 1/1 | new class: asks `/usr/local/mavergreen/bin/binary-backports-resolve v1 PATH` for a 10.9-fixed copy, with the trust check, timeout and per-JVM cache | JDK-headless | `patches/0029-java-base-binary-backports-native-libraries.patch` | none while binary-backports exists |
+| `src/java.base/share/classes/jdk/internal/loader/NativeLibraries.java` | 1/1 | `NativeLibraryImpl.open()` loads `MavergreenBinaryBackports.resolve(name)` (JNI) | JDK-headless | `patches/0029-java-base-binary-backports-native-libraries.patch` | none while binary-backports exists |
+| `src/java.base/share/classes/jdk/internal/loader/RawNativeLibraries.java` | 1/1 | `RawNativeLibraryImpl.open()` loads `MavergreenBinaryBackports.resolve(name)` (FFM) | JDK-headless | `patches/0029-java-base-binary-backports-native-libraries.patch` | none while binary-backports exists |
 | `src/java.base/unix/native/libnio/ch/DatagramChannelImpl.c` | 1/2 | `disconnect0`: drop the `disconnectx` (10.11+) branch, use BSD `connect` | JDK-headless | `patches/0005-nio-udp-disconnect-bsd.patch` | a Recaulk back-fill of `disconnectx` |
 | `src/java.base/unix/native/libnio/ch/DatagramChannelImpl.c` | 2/2 | treat `EADDRNOTAVAIL` from that `connect` as success on Apple too | JDK-headless | `patches/0005-nio-udp-disconnect-bsd.patch` | as above |
 | `src/java.base/unix/native/libnio/fs/UnixNativeDispatcher.c` | 1/6 | include the fs header, `my_futimens`/`my_utimensat`/`my_fchmodat` pointers | Recaulk | `futimens`, `utimensat`, `fchmodat` | already in Recaulk |
@@ -615,20 +615,21 @@ that every cited one is defined here). Each says what was decided, why, and what
   on 10.9, 8 at a time, with `-Xshare:off`. Cost: one more hotspot patch. Exit: Recaulk's `mmap`
   honours a free hint on 10.9 (Recaulk QUEUE "mmap honors a free address hint on 10.9 (from
   jdk-25, 2026-12-07)"); then delete `patches/0028`.
-- **R69** java.base asks refit for 10.9-fixed copies of native libraries (`patches/0029`). Upstream's
+- **R69** java.base asks binary-backports for 10.9-fixed copies of native libraries (`patches/0029`). Upstream's
   macOS natives shipped in jars (JavaFX 25, JNA, zstd-jni, FlatLaf) target 10.11 to 11.0 and call
-  what 10.9 lacks; a separate product, refit, rewrites them with drydock and inserts Recaulk, so the
+  what 10.9 lacks; a separate product, binary-backports, rewrites them with drydock and inserts Recaulk, so the
   fixes change without a JDK rebuild (spec `.superpowers/specs/2026-12-09-native-refit-design.md`).
   The contract: on Mac OS X 10.9 only, once the VM has booted, for an absolute path outside
   `java.home` whose file starts with a Mach-O or fat magic, `NativeLibraries` (JNI) and
-  `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/refit-resolve v1 <path>` with only `PATH`,
+  `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/binary-backports-resolve v1 <path>` with only `PATH`,
   `HOME` (`user.home`) and `TMPDIR` (`java.io.tmpdir`) set, and a 120 s timeout, after
   which it gets SIGTERM and, 2 s later, SIGKILL; an interrupt neither cuts the wait short nor is lost.
-  Its stdout is read while it runs: more than 4096 bytes stops it at once, and output still open 2 s
-  after it exits (a background child holding it) counts as a bad answer.
+  Its stdout is read while it runs: more than 4096 bytes stops it at once. After it exits the hook
+  waits up to 2 s for the output to close, then takes a whole line even if a background child holds
+  the output open; anything less is a bad answer.
   Exit 0 with one existing absolute path on stdout loads that path, and if dyld will not load it the
   original loads instead; exit 3 loads the original; anything else, a timeout or a bad answer loads
-  the original and logs one line on stderr, once per path per JVM. Refit answers a distinct file for
+  the original and logs one line on stderr, once per path per JVM. Binary Backports answers a distinct file for
   each distinct original: dyld would make two originals given one answer a single image, which JNI's
   one-class-loader rule and each loader's unload never expect, so the hook loads the second original
   unchanged and logs it. The resolver runs only when it, after resolving
@@ -637,14 +638,14 @@ that every cited one is defined here). Each says what was decided, why, and what
   the JVM's own user and writable by no one else unless sticky (macOS's wheel and admin groups count
   as root, so dimmit's and Homebrew's group-writable `/usr/local` pass); otherwise it is skipped silently.
   Answers are cached per JVM by (device, inode, size, mtime), and no lock is held while a resolver
-  runs, so one slow library holds up only its own loads. `-Dmavergreen.refit=false` turns it off. 10.9 only: a newer macOS runs the
+  runs, so one slow library holds up only its own loads. `-Dmavergreen.binaryBackports=false` turns it off. 10.9 only: a newer macOS runs the
   originals, and asking there would only cost a process start. Libraries that native code opens
   itself (LWJGL's GLFW and OpenAL, JNA's `Native.load`) are out of scope for now (the maintainer's
-  scope A, 2026-12-09); the `v1` contract leaves room for a later `dlopen` hook. Without refit
-  installed the hook finds no resolver and changes nothing; the package will require refit once
-  refit has a release. `tests/refit-hook-test.sh` checks the decisions on any JDK 25, and
-  `tests/refit-hook-mavericks.sh`, from `tests/smoke-mavericks.sh`, checks a JNI and an FFM load on
+  scope A, 2026-12-09); the `v1` contract leaves room for a later `dlopen` hook. Without binary-backports
+  installed (the standalone archive) the hook finds no resolver and changes nothing; the pkg requires
+  binary-backports at `components/binary-backports/version` or later, so installing the JDK brings it. `tests/binary-backports-hook-test.sh` checks the decisions on any JDK 25, and
+  `tests/binary-backports-hook-mavericks.sh`, from `tests/smoke-mavericks.sh`, checks a JNI and an FFM load on
   10.9 against a stand-in resolver. Cost: one java.base patch and a process start per new library
   the first time a JVM loads it. The trust check and the exec are not atomic (Java has no `fexecve`),
   so only root and the JVM's own user may be able to swap anything on the way, and neither gains by
-  it. Exit: none while refit exists; delete `patches/0029` with refit.
+  it. Exit: none while binary-backports exists; delete `patches/0029` with binary-backports.

@@ -1,5 +1,5 @@
 // spec: .superpowers/specs/2026-12-09-native-refit-design.md -- the hook never re-enters itself
-// Run by tests/refit-hook-test.sh in its own JVM, with -Djava.nio.file.spi.DefaultFileSystemProvider
+// Run by tests/binary-backports-hook-test.sh in its own JVM, with -Djava.nio.file.spi.DefaultFileSystemProvider
 // naming Provider below: a default file system whose getPath, for one library, loads it again, as a
 // custom provider that loads a native library would. A hook that turns a path into a Path before it
 // marks the thread as asking recurses until the stack overflows.
@@ -16,34 +16,34 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 
-public class RefitRecursionProbe {
+public class BinaryBackportsRecursionProbe {
     static final String PROBE = "libprobe-recurse.dylib";
-    static volatile MavergreenRefit target;
+    static volatile MavergreenBinaryBackports target;
 
     public static void main(String[] args) throws Exception {
-        Path dir = Files.createTempDirectory("refit-probe").toRealPath();
+        Path dir = Files.createTempDirectory("binary-backports-probe").toRealPath();
         int uid = (Integer) Files.getAttribute(dir, "unix:uid");
         Path lib = dir.resolve(PROBE);
         byte[] b = new byte[64];
         b[0] = (byte) 0xcf; b[1] = (byte) 0xfa; b[2] = (byte) 0xed; b[3] = (byte) 0xfe;
         Files.write(lib, b);
         PrintStream err = System.err;
-        target = new MavergreenRefit(new MavergreenRefit.Config("10.9.5", "/no/such/java/home",
-                dir.resolve("bin/refit-resolve"), dir, uid, uid, "/no/such/home", "/no/such/tmp",
+        target = new MavergreenBinaryBackports(new MavergreenBinaryBackports.Config("10.9.5", "/no/such/java/home",
+                dir.resolve("bin/binary-backports-resolve"), dir, uid, uid, "/no/such/home", "/no/such/tmp",
                 Duration.ofSeconds(10), true, true, () -> err));
         String got;
         try {
             got = target.resolveWith(lib.toString());
         } catch (StackOverflowError e) {
-            System.out.println("FAIL: refit-recursion (the hook re-entered itself until the stack overflowed)");
+            System.out.println("FAIL: binary-backports-recursion (the hook re-entered itself until the stack overflowed)");
             System.exit(1);
             return;
         }
         if (!lib.toString().equals(got)) {
-            System.out.println("FAIL: refit-recursion (returned " + got + ")");
+            System.out.println("FAIL: binary-backports-recursion (returned " + got + ")");
             System.exit(1);
         }
-        System.out.println("PASS: refit-recursion");
+        System.out.println("PASS: binary-backports-recursion");
     }
 
     /** The default provider, wrapped: getPath on the probe library asks the hook first. */
@@ -83,7 +83,7 @@ public class RefitRecursionProbe {
         Fs(FileSystem delegate, Provider provider) { d = delegate; p = provider; }
 
         @Override public Path getPath(String first, String... more) {
-            MavergreenRefit t = target;
+            MavergreenBinaryBackports t = target;
             if (t != null && first.endsWith("/" + PROBE)) {
                 t.resolveWith(first);
             }

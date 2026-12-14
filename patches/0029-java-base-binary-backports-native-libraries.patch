@@ -1,19 +1,19 @@
 What: java.base offers each native library it loads from outside the JDK on Mac OS X 10.9 (JNI's
-  System.load/loadLibrary and FFM's raw loads) to /usr/local/mavergreen/bin/refit-resolve, and loads
-  the copy it answers with; without refit installed, or for any other answer, the library loads unchanged.
+  System.load/loadLibrary and FFM's raw loads) to /usr/local/mavergreen/bin/binary-backports-resolve, and loads
+  the copy it answers with; without binary-backports installed, or for any other answer, the library loads unchanged.
 Why on 10.9: upstream's macOS natives shipped in jars (JavaFX, JNA, zstd-jni, FlatLaf) target 10.11 to
-  11.0 and call what 10.9 lacks; refit rewrites them with drydock and Recaulk, updated far more often
+  11.0 and call what 10.9 lacks; binary-backports rewrites them with drydock and Recaulk, updated far more often
   than the JDK (PORT.md ruling R69; spec .superpowers/specs/2026-12-09-native-refit-design.md).
 Provenance: ours.
-Exit: none while refit exists; delete it with refit.
+Exit: none while binary-backports exists; delete it with binary-backports.
 
 --- /dev/null
-+++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
++++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenBinaryBackports.java
 @@ -0,0 +1,402 @@
 +/*
-+ * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
-+ * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
-+ * Without refit installed, nothing changes.
++ * Mavergreen: binary-backports hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
++ * /usr/local/mavergreen/bin/binary-backports-resolve, which may answer with a copy fixed to run there.
++ * Without binary-backports installed, nothing changes.
 + */
 +package jdk.internal.loader;
 +
@@ -36,13 +36,13 @@ Exit: none while refit exists; delete it with refit.
 +import jdk.internal.misc.VM;
 +import jdk.internal.util.StaticProperty;
 +
-+final class MavergreenRefit {
++final class MavergreenBinaryBackports {
 +
 +    record Config(String osVersion, String javaHome, Path resolver, Path trustRoot, int trustedUid,
 +                  long ownUid, String userHome, String tmpDir,
 +                  Duration timeout, boolean enabled, boolean booted, Supplier<PrintStream> log) {}
 +
-+    /** A library file's identity: refit's answer for it stands until the file changes. */
++    /** A library file's identity: binary-backports' answer for it stands until the file changes. */
 +    record Key(Object dev, Object ino, long size, Object mtime) {
 +        static Key of(Path p) throws IOException {
 +            Map<String, Object> a = Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime");
@@ -60,25 +60,25 @@ Exit: none while refit exists; delete it with refit.
 +    private final Set<String> logged = ConcurrentHashMap.newKeySet();
 +    private final Map<String, Key> answeredFor = new ConcurrentHashMap<>();
 +
-+    MavergreenRefit(Config c) {
++    MavergreenBinaryBackports(Config c) {
 +        this.c = c;
 +    }
 +
 +    private static final class Holder {
-+        static final MavergreenRefit INSTANCE = new MavergreenRefit(productionConfig());
++        static final MavergreenBinaryBackports INSTANCE = new MavergreenBinaryBackports(productionConfig());
 +    }
 +
 +    static Config productionConfig() {
 +        return new Config(StaticProperty.osVersion(), StaticProperty.javaHome(),
-+                Path.of("/usr/local/mavergreen/bin/refit-resolve"), Path.of("/usr/local/mavergreen"), 0,
++                Path.of("/usr/local/mavergreen/bin/binary-backports-resolve"), Path.of("/usr/local/mavergreen"), 0,
 +                VM.geteuid(), StaticProperty.userHome(), StaticProperty.javaIoTmpDir(),
-+                Duration.ofSeconds(120), !"false".equals(System.getProperty("mavergreen.refit")),
++                Duration.ofSeconds(120), !"false".equals(System.getProperty("mavergreen.binaryBackports")),
 +                true, () -> System.err);
 +    }
 +
-+    /** The path to load in place of {@code path}: refit's answer, or {@code path} itself. Never throws. */
++    /** The path to load in place of {@code path}: binary-backports' answer, or {@code path} itself. Never throws. */
 +    static String resolve(String path) {
-+        // Strings only until the library is known to be one refit could answer for: this runs for every
++        // Strings only until the library is known to be one binary-backports could answer for: this runs for every
 +        // library java.base itself loads, libnio among them, before java.nio.file can work.
 +        if (!VM.isBooted() || path == null || !path.startsWith("/")) {
 +            return path;
@@ -98,7 +98,7 @@ Exit: none while refit exists; delete it with refit.
 +        }
 +    }
 +
-+    /** Says once that refit's answer for {@code original} would not load, so the original is loading. */
++    /** Says once that binary-backports' answer for {@code original} would not load, so the original is loading. */
 +    static void answerFailed(String original, String answer) {
 +        try {
 +            Holder.INSTANCE.fallBack(original, answer + " would not load");
@@ -266,7 +266,7 @@ Exit: none while refit exists; delete it with refit.
 +        }
 +        Output out = new Output(proc);
 +        try {
-+            Thread reader = new Thread(null, out, "refit-resolve answer", 0, false);
++            Thread reader = new Thread(null, out, "binary-backports-resolve answer", 0, false);
 +            reader.setDaemon(true);
 +            reader.start();
 +        } catch (RuntimeException | Error e) {
@@ -407,7 +407,7 @@ Exit: none while refit exists; delete it with refit.
 +
 +    private String fallBack(String path, String why) {
 +        if (logged.add(path)) {
-+            c.log().get().println("refit: " + why + " for " + path + "; loading it unchanged");
++            c.log().get().println("binary-backports: " + why + " for " + path + "; loading it unchanged");
 +        }
 +        return path;
 +    }
@@ -418,13 +418,13 @@ Exit: none while refit exists; delete it with refit.
                  throw new InternalError("Native library " + name + " has been loaded");
              }
  
-+            // Mavergreen: on 10.9, refit's fixed copy first (PORT.md ruling R69), then the original
-+            String refit = MavergreenRefit.resolve(name);
-+            if (!refit.equals(name)) {
-+                if (load(this, refit, isBuiltin, false)) {
++            // Mavergreen: on 10.9, binary-backports' fixed copy first (PORT.md ruling R69), then the original
++            String fixed = MavergreenBinaryBackports.resolve(name);
++            if (!fixed.equals(name)) {
++                if (load(this, fixed, isBuiltin, false)) {
 +                    return true;
 +                }
-+                MavergreenRefit.answerFailed(name, refit);
++                MavergreenBinaryBackports.answerFailed(name, fixed);
 +            }
              return load(this, name, isBuiltin, throwExceptionIfFail());
          }
@@ -435,13 +435,13 @@ Exit: none while refit exists; delete it with refit.
              if (handle != 0) {
                  throw new InternalError("Native library " + name + " has been loaded");
              }
-+            // Mavergreen: on 10.9, refit's fixed copy first (PORT.md ruling R69), then the original
-+            String refit = MavergreenRefit.resolve(name);
-+            if (!refit.equals(name)) {
-+                if (load0(this, refit)) {
++            // Mavergreen: on 10.9, binary-backports' fixed copy first (PORT.md ruling R69), then the original
++            String fixed = MavergreenBinaryBackports.resolve(name);
++            if (!fixed.equals(name)) {
++                if (load0(this, fixed)) {
 +                    return true;
 +                }
-+                MavergreenRefit.answerFailed(name, refit);
++                MavergreenBinaryBackports.answerFailed(name, fixed);
 +            }
              return load0(this, name);
          }

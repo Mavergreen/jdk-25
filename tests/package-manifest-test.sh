@@ -109,6 +109,7 @@ check_pkg() {
   [ "$(plist "$m" "line")" = 25 ] || fail "manifest line is not 25"
   [ "$(plist "$m" "version")" = "$V" ] || fail "manifest version is not $V"
   [ "$(plist "$m" "appcast")" = "$feed" ] || fail "manifest appcast is not $feed"
+  [ "$(plist "$m" "requires:0" 2>/dev/null)" = "binary-backports>=20261214.2" ] || fail "manifest does not require binary-backports>=20261214.2, which fixes the native libraries the hook offers it: $(plist "$m" "requires:0" 2>&1)"
   i=0; : > "$t/outside"
   while o="$(plist "$m" "outside:$i" 2>/dev/null)"; do echo "$o" >> "$t/outside"; i=$((i + 1)); done
   # spec: PORT.md ruling R41 -- shipyard's render-manifest.sh
@@ -224,10 +225,16 @@ grep -q "Error occurred during initialization of VM" "$t/post.out" || fail "the 
 upgrade_check="not run here: the upgrade's preinstall, whose PlistBuddy needs a Mac (vm-test's upgrade leg runs it on 10.9)"
 if [ -x /usr/libexec/PlistBuddy ]; then
   mkdir -p "$t/root/$jdkdir/Contents/MacOS"; : > "$t/root/$jdkdir/Contents/MacOS/stale"
+  ! STEVEDORE="$STEVEDORE" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/preinstall" "$pkg" / "$t/root" > "$t/pre.out" 2>&1 \
+    || fail "preinstall went ahead with no binary-backports installed"
+  grep -q 'needs binary-backports installed first' "$t/pre.out" || fail "preinstall's refusal does not name binary-backports: $(cat "$t/pre.out")"
+  mkdir -p "$t/root/usr/local/mavergreen/binary-backports"
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>product</key><string>binary-backports</string>' \
+    '<key>version</key><string>20261214.2</string>' '</dict></plist>' > "$t/root/usr/local/mavergreen/binary-backports/mavergreen.plist"
   STEVEDORE="$STEVEDORE" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$t/scripts/preinstall" "$pkg" / "$t/root" > "$t/pre.out" 2>&1 \
     || fail "preinstall failed over an installed version: $(cat "$t/pre.out")"
   [ ! -e "$t/root/$jdkdir" ] || fail "an upgrade's preinstall left the installed .jdk bundle: $(find "$t/root/$jdkdir")"
-  upgrade_check="an upgrade clears the installed .jdk whole"
+  upgrade_check="an install refuses without binary-backports, and an upgrade clears the installed .jdk whole"
 fi
 echo "PASS tiny image: base then $id, x86_64, the 10.9.5 floor; the payload is $prefix, the .jdk bundle and the updater; the manifest, the .jdk's Info.plist, Home and libjli link, the legend, java-25 and javac-25; build-info; CDS written by the postinstall, and its failure logged, not fatal; $upgrade_check"
 

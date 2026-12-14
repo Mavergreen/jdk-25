@@ -1,0 +1,1 @@
+On 10.9, JavaFX from Maven Central now runs: the JDK requires Binary Backports, which fixes JavaFX's Mac libraries as Java loads them.

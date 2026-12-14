@@ -95,7 +95,8 @@ fi
 EOF
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$root" --product "$short" --name "JDK $line" \
   --group jdk --line "$line" --version "$V" --updater-app "$app" --scripts-out "$work/scripts" \
-  --postinstall-hook "$work/postinstall-hook" >&2
+  --postinstall-hook "$work/postinstall-hook" \
+  --requires "binary-backports>=$(tr -d '[:space:]' < "$MAVERICKS_ROOT/components/binary-backports/version")" >&2
 find "$root" -name '._*' -exec rm -f {} +
 
 cp "$MAVERICKS_ROOT/scripts/resources/Welcome.html" "$work/resources/"

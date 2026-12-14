@@ -1,5 +1,5 @@
-// spec: .superpowers/specs/2026-12-09-native-refit-design.md -- the JDK hook's contract with refit-resolve
-// Compiled into java.base beside MavergreenRefit (javac/java --patch-module) by tests/refit-hook-test.sh,
+// spec: .superpowers/specs/2026-12-09-native-refit-design.md -- the JDK hook's contract with binary-backports-resolve
+// Compiled into java.base beside MavergreenBinaryBackports (javac/java --patch-module) by tests/binary-backports-hook-test.sh,
 // so it reaches the package-private Config and resolveWith. A plain main, no framework: any JDK 25 runs it.
 package jdk.internal.loader;
 
@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
-public class RefitHookTest {
+public class BinaryBackportsHookTest {
     static Path tmp;
     static int uid;
     static int cases, failures;
@@ -23,41 +23,41 @@ public class RefitHookTest {
     public static void main(String[] args) throws Exception {
         // /tmp, not java.io.tmpdir: the hook trusts nothing below a directory others can write without
         // the sticky bit, and a per-user temp directory can be one; /tmp is sticky on macOS and Linux alike
-        tmp = Files.createTempDirectory(Path.of("/tmp"), "refit-hook").toRealPath();
+        tmp = Files.createTempDirectory(Path.of("/tmp"), "binary-backports-hook").toRealPath();
         uid = (Integer) Files.getAttribute(tmp, "unix:uid");
-        run("notTenNineIsUnchanged", RefitHookTest::notTenNineIsUnchanged);
-        run("insideJavaHomeIsUnchanged", RefitHookTest::insideJavaHomeIsUnchanged);
-        run("relativeNameIsUnchanged", RefitHookTest::relativeNameIsUnchanged);
-        run("notMachOIsUnchanged", RefitHookTest::notMachOIsUnchanged);
-        run("disabledIsUnchanged", RefitHookTest::disabledIsUnchanged);
-        run("notBootedIsUnchanged", RefitHookTest::notBootedIsUnchanged);
-        run("missingResolverIsUnchanged", RefitHookTest::missingResolverIsUnchanged);
-        run("untrustedResolverIsSkipped", RefitHookTest::untrustedResolverIsSkipped);
-        run("answerIsLoaded", RefitHookTest::answerIsLoaded);
-        run("notMineIsUnchanged", RefitHookTest::notMineIsUnchanged);
-        run("failureLogsOnce", RefitHookTest::failureLogsOnce);
-        run("badAnswerFallsBack", RefitHookTest::badAnswerFallsBack);
-        run("hangingResolverTimesOut", RefitHookTest::hangingResolverTimesOut);
-        run("chattyResolverIsDrained", RefitHookTest::chattyResolverIsDrained);
-        run("cacheAsksOnce", RefitHookTest::cacheAsksOnce);
-        run("concurrentLoadsAskOnce", RefitHookTest::concurrentLoadsAskOnce);
-        run("pathWithSpacesRoundTrips", RefitHookTest::pathWithSpacesRoundTrips);
-        run("reentrantCallReturnsInput", RefitHookTest::reentrantCallReturnsInput);
-        run("interruptIsNotCached", RefitHookTest::interruptIsNotCached);
-        run("twoOriginalsOneAnswerFallsBack", RefitHookTest::twoOriginalsOneAnswerFallsBack);
-        run("timeoutSendsTermFirst", RefitHookTest::timeoutSendsTermFirst);
-        run("floodedAnswerFallsBackAtOnce", RefitHookTest::floodedAnswerFallsBackAtOnce);
-        run("outputLeftOpenStillAnswers", RefitHookTest::outputLeftOpenStillAnswers);
-        run("resolverGetsHomeAndTmpdir", RefitHookTest::resolverGetsHomeAndTmpdir);
-        run("ancestorOwnedByAnotherUserIsSkipped", RefitHookTest::ancestorOwnedByAnotherUserIsSkipped);
-        run("writableAncestorIsSkipped", RefitHookTest::writableAncestorIsSkipped);
-        run("slowLibraryHoldsUpNoOther", RefitHookTest::slowLibraryHoldsUpNoOther);
-        run("logFollowsSetErr", RefitHookTest::logFollowsSetErr);
+        run("notTenNineIsUnchanged", BinaryBackportsHookTest::notTenNineIsUnchanged);
+        run("insideJavaHomeIsUnchanged", BinaryBackportsHookTest::insideJavaHomeIsUnchanged);
+        run("relativeNameIsUnchanged", BinaryBackportsHookTest::relativeNameIsUnchanged);
+        run("notMachOIsUnchanged", BinaryBackportsHookTest::notMachOIsUnchanged);
+        run("disabledIsUnchanged", BinaryBackportsHookTest::disabledIsUnchanged);
+        run("notBootedIsUnchanged", BinaryBackportsHookTest::notBootedIsUnchanged);
+        run("missingResolverIsUnchanged", BinaryBackportsHookTest::missingResolverIsUnchanged);
+        run("untrustedResolverIsSkipped", BinaryBackportsHookTest::untrustedResolverIsSkipped);
+        run("answerIsLoaded", BinaryBackportsHookTest::answerIsLoaded);
+        run("notMineIsUnchanged", BinaryBackportsHookTest::notMineIsUnchanged);
+        run("failureLogsOnce", BinaryBackportsHookTest::failureLogsOnce);
+        run("badAnswerFallsBack", BinaryBackportsHookTest::badAnswerFallsBack);
+        run("hangingResolverTimesOut", BinaryBackportsHookTest::hangingResolverTimesOut);
+        run("chattyResolverIsDrained", BinaryBackportsHookTest::chattyResolverIsDrained);
+        run("cacheAsksOnce", BinaryBackportsHookTest::cacheAsksOnce);
+        run("concurrentLoadsAskOnce", BinaryBackportsHookTest::concurrentLoadsAskOnce);
+        run("pathWithSpacesRoundTrips", BinaryBackportsHookTest::pathWithSpacesRoundTrips);
+        run("reentrantCallReturnsInput", BinaryBackportsHookTest::reentrantCallReturnsInput);
+        run("interruptIsNotCached", BinaryBackportsHookTest::interruptIsNotCached);
+        run("twoOriginalsOneAnswerFallsBack", BinaryBackportsHookTest::twoOriginalsOneAnswerFallsBack);
+        run("timeoutSendsTermFirst", BinaryBackportsHookTest::timeoutSendsTermFirst);
+        run("floodedAnswerFallsBackAtOnce", BinaryBackportsHookTest::floodedAnswerFallsBackAtOnce);
+        run("outputLeftOpenStillAnswers", BinaryBackportsHookTest::outputLeftOpenStillAnswers);
+        run("resolverGetsHomeAndTmpdir", BinaryBackportsHookTest::resolverGetsHomeAndTmpdir);
+        run("ancestorOwnedByAnotherUserIsSkipped", BinaryBackportsHookTest::ancestorOwnedByAnotherUserIsSkipped);
+        run("writableAncestorIsSkipped", BinaryBackportsHookTest::writableAncestorIsSkipped);
+        run("slowLibraryHoldsUpNoOther", BinaryBackportsHookTest::slowLibraryHoldsUpNoOther);
+        run("logFollowsSetErr", BinaryBackportsHookTest::logFollowsSetErr);
         if (failures > 0) {
-            System.out.println("FAIL: refit-hook (" + failures + " of " + cases + " cases)");
+            System.out.println("FAIL: binary-backports-hook (" + failures + " of " + cases + " cases)");
             System.exit(1);
         }
-        System.out.println("PASS: refit-hook (" + cases + " cases)");
+        System.out.println("PASS: binary-backports-hook (" + cases + " cases)");
     }
 
     interface Case { void run() throws Exception; }
@@ -73,10 +73,10 @@ public class RefitHookTest {
         }
     }
 
-    /** Runs {@code r} as though this thread were already asking refit: MavergreenRefit ships no hook for it. */
+    /** Runs {@code r} as though this thread were already asking binary-backports: MavergreenBinaryBackports ships no hook for it. */
     @SuppressWarnings("unchecked")
     static void withAsking(Runnable r) throws Exception {
-        java.lang.reflect.Field f = MavergreenRefit.class.getDeclaredField("ASKING");
+        java.lang.reflect.Field f = MavergreenBinaryBackports.class.getDeclaredField("ASKING");
         f.setAccessible(true);
         ThreadLocal<Boolean> asking = (ThreadLocal<Boolean>) f.get(null);
         asking.set(Boolean.TRUE);
@@ -91,7 +91,7 @@ public class RefitHookTest {
         if (!ok) throw new AssertionError(what);
     }
 
-    /** One case's world: a trust root holding bin/refit-resolve, a record of its calls, a log. */
+    /** One case's world: a trust root holding bin/binary-backports-resolve, a record of its calls, a log. */
     static final class World {
         final Path root, resolver, rec;
         final ByteArrayOutputStream log = new ByteArrayOutputStream();
@@ -101,14 +101,14 @@ public class RefitHookTest {
         String userHome = "/no/such/home", tmpDir = "/no/such/tmp";
         Duration timeout = Duration.ofSeconds(10);
         boolean enabled = true, booted = true;
-        MavergreenRefit refit;
+        MavergreenBinaryBackports hook;
 
         World(String body) throws Exception { this(body, tmp); }
 
         World(String body, Path parent) throws Exception {
             root = Files.createTempDirectory(parent, "w");
             Files.createDirectory(root.resolve("bin"));
-            resolver = root.resolve("bin/refit-resolve");
+            resolver = root.resolve("bin/binary-backports-resolve");
             rec = root.resolve("rec");
             if (body != null) {
                 Files.writeString(resolver, "#!/bin/sh\nprintf 'CALL\\n%s\\n%s\\n' \"$1\" \"$2\" >> '" + rec + "'\n" + body + "\n");
@@ -116,16 +116,16 @@ public class RefitHookTest {
             }
         }
 
-        MavergreenRefit refit() {
-            if (refit == null) {
+        MavergreenBinaryBackports hook() {
+            if (hook == null) {
                 PrintStream ps = new PrintStream(log, true, StandardCharsets.UTF_8);
-                refit = new MavergreenRefit(new MavergreenRefit.Config(osVersion, javaHome, resolver, root,
+                hook = new MavergreenBinaryBackports(new MavergreenBinaryBackports.Config(osVersion, javaHome, resolver, root,
                         trustedUid, ownUid, userHome, tmpDir, timeout, enabled, booted, () -> ps));
             }
-            return refit;
+            return hook;
         }
 
-        String resolve(String path) { return refit().resolveWith(path); }
+        String resolve(String path) { return hook().resolveWith(path); }
 
         int calls() throws Exception {
             if (!Files.exists(rec)) return 0;
@@ -236,7 +236,7 @@ public class RefitHookTest {
         check(in.equals(w.resolve(in)), "second: returned the input");
         List<String> l = w.logLines();
         check(l.size() == 1, "one log line, got " + l);
-        check(l.get(0).contains("refit") && l.get(0).contains(in), "the line names refit and the path: " + l);
+        check(l.get(0).contains("binary-backports") && l.get(0).contains(in), "the line names hook and the path: " + l);
     }
 
     static void badAnswerFallsBack() throws Exception {
@@ -283,7 +283,7 @@ public class RefitHookTest {
         World w = new World("sleep 1\n" + ANSWER);
         String in = w.machO("libfoo.dylib");
         String fixed = w.machO("libfoo-fixed.dylib");
-        MavergreenRefit r = w.refit();
+        MavergreenBinaryBackports r = w.hook();
         CountDownLatch go = new CountDownLatch(1);
         String[] got = new String[8];
         Thread[] ts = new Thread[8];
@@ -313,7 +313,7 @@ public class RefitHookTest {
         World w = new World(ANSWER);
         String in = w.machO("libfoo.dylib");
         w.machO("libfoo-fixed.dylib");
-        MavergreenRefit r = w.refit();
+        MavergreenBinaryBackports r = w.hook();
         String[] got = new String[1];
         withAsking(() -> got[0] = r.resolveWith(in));
         check(in.equals(got[0]), "returned the input");
@@ -434,7 +434,7 @@ public class RefitHookTest {
         Path slow = null, fast = null;
         for (int i = 0; slow == null; i++) {
             Path p = Path.of(w.machO("lib" + i + ".dylib"));
-            int h = MavergreenRefit.Key.of(p).hashCode();
+            int h = MavergreenBinaryBackports.Key.of(p).hashCode();
             int bin = (h ^ (h >>> 16)) & 15;
             if (byBin[bin] == null) { byBin[bin] = p; } else { slow = byBin[bin]; fast = p; }
         }
@@ -442,7 +442,7 @@ public class RefitHookTest {
         Path fastLib = Files.move(fast, w.root.resolve("libfast.dylib"));
         w.machO("libslow-fixed.dylib");
         String fastFixed = w.machO("libfast-fixed.dylib");
-        MavergreenRefit r = w.refit();
+        MavergreenBinaryBackports r = w.hook();
         Thread t = new Thread(() -> r.resolveWith(slowLib.toString()));
         t.start();
         for (int i = 0; i < 200 && w.calls() == 0; i++) Thread.sleep(10);
@@ -454,7 +454,7 @@ public class RefitHookTest {
     }
 
     static void logFollowsSetErr() throws Exception {
-        MavergreenRefit.Config c = MavergreenRefit.productionConfig();
+        MavergreenBinaryBackports.Config c = MavergreenBinaryBackports.productionConfig();
         PrintStream old = System.err;
         PrintStream mine = new PrintStream(new ByteArrayOutputStream());
         System.setErr(mine);
