@@ -47,7 +47,7 @@ public class RefitHookTest {
         run("twoOriginalsOneAnswerFallsBack", RefitHookTest::twoOriginalsOneAnswerFallsBack);
         run("timeoutSendsTermFirst", RefitHookTest::timeoutSendsTermFirst);
         run("floodedAnswerFallsBackAtOnce", RefitHookTest::floodedAnswerFallsBackAtOnce);
-        run("outputLeftOpenFallsBack", RefitHookTest::outputLeftOpenFallsBack);
+        run("outputLeftOpenStillAnswers", RefitHookTest::outputLeftOpenStillAnswers);
         run("resolverGetsHomeAndTmpdir", RefitHookTest::resolverGetsHomeAndTmpdir);
         run("ancestorOwnedByAnotherUserIsSkipped", RefitHookTest::ancestorOwnedByAnotherUserIsSkipped);
         run("writableAncestorIsSkipped", RefitHookTest::writableAncestorIsSkipped);
@@ -369,17 +369,17 @@ public class RefitHookTest {
         check(w.logLines().size() == 1, "one log line, got " + w.logLines());
     }
 
-    static void outputLeftOpenFallsBack() throws Exception {
+    static void outputLeftOpenStillAnswers() throws Exception {
         // the background sleep inherits stdout, so it stays open after the resolver exits
         World w = new World("sleep 8 &\n" + ANSWER);
         w.timeout = Duration.ofSeconds(20);
         String in = w.machO("libfoo.dylib");
-        w.machO("libfoo-fixed.dylib");
+        String fixed = w.machO("libfoo-fixed.dylib");
         String[] got = new String[1];
         long ms = millisFor(() -> got[0] = w.resolve(in));
-        check(in.equals(got[0]), "returned the input, got " + got[0]);
-        check(ms < 6000, "back soon after the resolver exits, took " + ms + " ms");
-        check(w.logLines().size() == 1, "one log line, got " + w.logLines());
+        check(fixed.equals(got[0]), "returned the answer, got " + got[0]);
+        check(ms < 4000, "back within the 2 s grace after the resolver exits, took " + ms + " ms");
+        check(w.logLines().isEmpty(), "no log line, got " + w.logLines());
     }
 
     static void resolverGetsHomeAndTmpdir() throws Exception {

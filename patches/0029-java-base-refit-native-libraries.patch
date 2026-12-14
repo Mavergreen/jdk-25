@@ -9,7 +9,7 @@ Exit: none while refit exists; delete it with refit.
 
 --- /dev/null
 +++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenRefit.java
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,402 @@
 +/*
 + * Mavergreen: refit hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
 + * /usr/local/mavergreen/bin/refit-resolve, which may answer with a copy fixed to run there.
@@ -293,7 +293,7 @@ Exit: none while refit exists; delete it with refit.
 +            }
 +            byte[] bytes = out.await(TERM_GRACE_MILLIS);
 +            if (bytes == null) {
-+                return fallBack(path, resolver + " exited but left its output open");
++                return fallBack(path, resolver + " exited, and its answer's line neither ended nor closed");
 +            }
 +            String answer = new String(bytes, StandardCharsets.UTF_8);
 +            if (answer.endsWith("\n")) {
@@ -311,13 +311,17 @@ Exit: none while refit exists; delete it with refit.
 +
 +    /**
 +     * The resolver's answer, read while it runs: a resolver that writes more than an answer could be
-+     * is stopped at once instead of filling the pipe and blocking until the timeout.
++     * is stopped at once instead of filling the pipe and blocking until the timeout. A whole line is an
++     * answer even if a child the resolver left behind still holds its output open when the wait ends:
++     * whether that output looks open at exit is a race the JDK decides, since it closes a child's pipe
++     * itself at exit whenever no read is under way.
 +     */
 +    private static final class Output implements Runnable {
 +        private final Process proc;
 +        volatile boolean flooded;
++        private final java.io.ByteArrayOutputStream got = new java.io.ByteArrayOutputStream();
++        private boolean line;
 +        private boolean done;
-+        private byte[] bytes;
 +        private IOException failure;
 +
 +        Output(Process proc) {
@@ -326,26 +330,35 @@ Exit: none while refit exists; delete it with refit.
 +
 +        @Override
 +        public void run() {
-+            byte[] b = null;
 +            IOException x = null;
 +            try (InputStream in = proc.getInputStream()) {
-+                b = in.readNBytes(MAX_ANSWER + 1);
-+                if (b.length > MAX_ANSWER) {
-+                    flooded = true;
-+                    proc.destroy();
++                byte[] b = new byte[MAX_ANSWER + 1];
++                int n;
++                while ((n = in.read(b)) > 0) {
++                    synchronized (this) {
++                        got.write(b, 0, Math.min(n, MAX_ANSWER + 1 - got.size()));
++                        for (int i = 0; i < n && !line; i++) {
++                            line = b[i] == '\n';
++                        }
++                        flooded = got.size() > MAX_ANSWER;
++                        notifyAll();
++                    }
++                    if (flooded) {
++                        proc.destroy();
++                        break;
++                    }
 +                }
 +            } catch (IOException e) {
 +                x = e;
 +            }
 +            synchronized (this) {
-+                bytes = b;
 +                failure = x;
 +                done = true;
 +                notifyAll();
 +            }
 +        }
 +
-+        /** What was read, once the output closes, or null if it is still open after {@code millis}; keeps interrupts. */
++        /** What was read, once the output closes, or a whole line still open after {@code millis}, else null; keeps interrupts. */
 +        synchronized byte[] await(long millis) throws IOException {
 +            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
 +            boolean interrupted = false;
@@ -353,7 +366,7 @@ Exit: none while refit exists; delete it with refit.
 +                while (!done) {
 +                    long left = deadline - System.nanoTime();
 +                    if (left <= 0) {
-+                        return null;
++                        return line ? got.toByteArray() : null;
 +                    }
 +                    try {
 +                        TimeUnit.NANOSECONDS.timedWait(this, left);
@@ -364,7 +377,7 @@ Exit: none while refit exists; delete it with refit.
 +                if (failure != null) {
 +                    throw failure;
 +                }
-+                return bytes;
++                return got.toByteArray();
 +            } finally {
 +                if (interrupted) {
 +                    Thread.currentThread().interrupt();
