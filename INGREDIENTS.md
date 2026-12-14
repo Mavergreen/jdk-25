@@ -37,7 +37,7 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 
 ## Trust
 
-- trust: deviates: frozen build-time cacerts, no keychain (QUEUE: Trust follows the family keychain union)
+- trust: deviates: QUEUE 286: frozen build-time cacerts, no keychain
 
 ## Conformance deviations
 
