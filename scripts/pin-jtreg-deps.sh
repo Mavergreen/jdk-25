@@ -39,6 +39,7 @@ ant="$(v ANT_VERSION)"; jth="$(v JTHARNESS_SRC_TAG)"; asm="$(v ASMTOOLS_SRC_TAG)
 tng="$(v TESTNG_VERSION)"; tngl="$(v TESTNG_LICENSE_VERSION)"; jc="$(v JCOMMANDER_VERSION)"; gu="$(v GOOGLE_GUICE_VERSION)"
 # platform: build.sh's own URL formulas (make/build.sh, make/build-support/build-common.sh and its asmtools
 #           and jtharness build.sh) and the build/deps paths it downloads to
+gmaven=https://maven-central.storage-download.googleapis.com/maven2
 {
   # platform: archive.apache.org keeps every Ant release but GitHub's runners reach it only now and then;
   #           Apache's own mirrors (dlcdn, downloads) keep only the current release and Maven Central has no
@@ -48,11 +49,13 @@ tng="$(v TESTNG_VERSION)"; tngl="$(v TESTNG_LICENSE_VERSION)"; jc="$(v JCOMMANDE
   #           and openjdk/asmtools serve the same tag's archive byte for byte, so each is the fallback
   echo "jtharness/source.zip $(v JTHARNESS_SRC_ARCHIVE_CHECKSUM) $tools/jtharness/archive/$jth.zip https://github.com/openjdk/jtharness/archive/refs/tags/$jth.zip"
   echo "asmtools/source.zip $(v ASMTOOLS_SRC_ARCHIVE_CHECKSUM) $tools/asmtools/archive/$asm.zip https://github.com/openjdk/asmtools/archive/refs/tags/$asm.zip"
-  echo "junit/junit-platform-console-standalone-$ju.jar $(v JUNIT_JAR_CHECKSUM) $maven/org/junit/platform/junit-platform-console-standalone/$ju/junit-platform-console-standalone-$ju.jar"
-  echo "testng/testng-$tng.jar $(v TESTNG_JAR_CHECKSUM) $maven/org/testng/testng/$tng/testng-$tng.jar"
+  # platform: repo1.maven.org answered GitHub's runners HTTP 429 for a whole CI run (2026-12-14); Google's
+  #           Maven Central mirror serves the same jars byte for byte, so it is each jar's fallback
+  echo "junit/junit-platform-console-standalone-$ju.jar $(v JUNIT_JAR_CHECKSUM) $maven/org/junit/platform/junit-platform-console-standalone/$ju/junit-platform-console-standalone-$ju.jar $gmaven/org/junit/platform/junit-platform-console-standalone/$ju/junit-platform-console-standalone-$ju.jar"
+  echo "testng/testng-$tng.jar $(v TESTNG_JAR_CHECKSUM) $maven/org/testng/testng/$tng/testng-$tng.jar $gmaven/org/testng/testng/$tng/testng-$tng.jar"
   echo "testng-license/LICENSE.txt $(v TESTNG_LICENSE_CHECKSUM) https://raw.githubusercontent.com/cbeust/testng/$tngl/LICENSE.txt"
-  echo "jcommander/jcommander-$jc.jar $(v JCOMMANDER_JAR_CHECKSUM) $maven/com/beust/jcommander/$jc/jcommander-$jc.jar"
-  echo "guice/guice-$gu.jar $(v GOOGLE_GUICE_JAR_CHECKSUM) $maven/com/google/inject/guice/$gu/guice-$gu.jar"
+  echo "jcommander/jcommander-$jc.jar $(v JCOMMANDER_JAR_CHECKSUM) $maven/com/beust/jcommander/$jc/jcommander-$jc.jar $gmaven/com/beust/jcommander/$jc/jcommander-$jc.jar"
+  echo "guice/guice-$gu.jar $(v GOOGLE_GUICE_JAR_CHECKSUM) $maven/com/google/inject/guice/$gu/guice-$gu.jar $gmaven/com/google/inject/guice/$gu/guice-$gu.jar"
 } > "$T/want"
 {
   echo "TAG=$tag"
