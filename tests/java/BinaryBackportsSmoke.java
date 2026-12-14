@@ -1,5 +1,5 @@
-// spec: .superpowers/specs/2026-12-09-native-refit-design.md -- run by tests/refit-hook-mavericks.sh
-// usage: java --enable-native-access=ALL-UNNAMED RefitSmoke.java jni|ffm PATH
+// spec: .superpowers/specs/2026-12-09-native-refit-design.md -- run by tests/binary-backports-hook-mavericks.sh
+// usage: java --enable-native-access=ALL-UNNAMED BinaryBackportsSmoke.java jni|ffm PATH
 //   Loads PATH by JNI (System.load) or by FFM (SymbolLookup.libraryLookup) and prints which library
 //   dyld actually opened: "orig" for the test's stand-in original (a copy of the JDK's libj2pcsc),
 //   "fixed" for the stand-in answer (a copy of libj2gss), "neither" otherwise.
@@ -7,7 +7,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.SymbolLookup;
 import java.nio.file.Path;
 
-public class RefitSmoke {
+public class BinaryBackportsSmoke {
     public static void main(String[] args) {
         SymbolLookup lookup;
         if (args[0].equals("jni")) {

@@ -17,7 +17,12 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 | GNU m4 (build only: none of its files ship, but it shapes the generated `configure`; the pinned autoconf needs 1.4.8 or later, and `/usr/bin/m4` is 1.4.6 on Mac OS X 10.9 and modern macOS alike) | `components/m4/version` (`VERSION`, `SHA256` of ftp.gnu.org's `m4-VERSION.tar.gz`) | `.github/renovate.json` regex manager, `git-tags` on Savannah's `m4.git` (releases only); never automerges, writing `SHA256` by hand | as autoconf: `jdk_autoconf` builds it first, and the nightly reconcile cuts the next `-mavericks.N` |
 | jtreg (test only, ships nothing: `tests/jtreg.sh` runs the conformance subset with it) | `components/jtreg/version` (`TAG`, `SHA256` of GitHub's tarball of `TAG`); held at the `JTREG_VERSION` the pinned jdk25u's `make/conf/github-actions.conf` names, which `release.yml`'s `source` job checks (`scripts/check-jtreg-pin.sh`), so a jdk bump that leaves jtreg behind fails before it builds | none of its own: it moves with the jdk source. On a jdk bump's branch `.github/workflows/pins-bot.yml` reads that source's `JTREG_VERSION` and, where it differs, writes `TAG` and the verified `SHA256` of its tarball (`scripts/pin-jtreg.sh`) and `components/jtreg/deps` (`scripts/pin-jtreg-deps.sh`) | `build/toolchain.sh`'s `jdk_jtreg` builds the tarball (no binaries are published), with the build dependencies `components/jtreg/deps` pins by SHA-256 prefetched, so jtreg's own `make/build.sh` downloads nothing; `pin-jtreg-deps.sh` derives them from the new jtreg's `version-numbers`; re-run `tests/jtreg.sh` on Mac OS X 10.9; releases nothing |
 | Previous jdk-25 release (test only, ships nothing: `tests/smoke-mavericks.sh`'s upgrade leg installs it before the candidate) | `components/previous-release/version` (a release tag, or `none` until the first release exists) | `.github/renovate.json` regex manager, `github-releases` on `Mavergreen/jdk-25`; matches only a version, so it proposes nothing while the pin reads `none` | `release.yml`'s `vm-test` fetches the pinned release's pkg on the runner (`scripts/fetch-previous-release.sh`, verified against its SHA256SUMS) into `dist/previous/`, and `tests/smoke-mavericks.sh` installs it before the candidate in the 10.9 guest; a missing or mismatched pkg fails, and only `none` skips; releases nothing |
+| binary-backports (run time, not baked in: the pkg requires it, and patch 0029's hook asks its resolver) | `components/binary-backports/version`, the minimum the pkg's `requires` names | `.github/renovate.json` regex manager on `Mavergreen/binary-backports` releases (`YYYYMMDD.N`) | `release.yml` cuts the next `-mavericks.N`, requiring the newer release |
 | longboat (CI only; build only, ships nothing) | `components/longboat/version` | `.github/renovate.json` regex manager on `Mavergreen/longboat` releases | re-runs CI, releases nothing |
+
+## Runtime requires
+
+- binary-backports
 
 ## Versioning
 
@@ -30,6 +35,7 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 - bootjdk: components/bootjdk/version
 - clang22: components/clang22/version
 - recaulk: components/recaulk/version
+- binary-backports: components/binary-backports/version
 - ca-certs: components/ca-certs/version
 - pandoc: components/pandoc/version
 - autoconf: components/autoconf/version
