@@ -72,7 +72,7 @@ deps_ok() {  # deps_ok <file> <jtreg tag>
       if (seen[k]++) bad = "line " NR " repeats " k
       if ($2 !~ /^[0-9a-f]+$/ || length($2) != 64) bad = "line " NR "'"'"'s SHA-256 is not 64 hex digits"
       for (i = 3; i <= NF; i++)
-        if ($i !~ /^https:\/\/(archive\.apache\.org|repo\.huaweicloud\.com|git\.openjdk\.org|repo1\.maven\.org|raw\.githubusercontent\.com\/cbeust\/testng|github\.com\/openjdk\/(jtharness|asmtools)\/archive\/refs\/tags)\/[A-Za-z0-9._\/+-]+$/ || $i ~ /\.\./)
+        if ($i !~ /^https:\/\/(archive\.apache\.org|repo\.huaweicloud\.com|git\.openjdk\.org|repo1\.maven\.org|maven-central\.storage-download\.googleapis\.com\/maven2|raw\.githubusercontent\.com\/cbeust\/testng|github\.com\/openjdk\/(jtharness|asmtools)\/archive\/refs\/tags)\/[A-Za-z0-9._\/+-]+$/ || $i ~ /\.\./)
           bad = "line " NR "'"'"'s URL " $i " is not one jtreg'"'"'s build uses"
     }
     END {
