@@ -2,8 +2,9 @@
 # platform: host-agnostic -- shipyard's fetch-release-pkg.sh and pkg_read.sh run on any host
 #   usage: scripts/fetch-requires.sh DIR
 #          Fetches into DIR, verified, the pkgs a 10.9 guest installs before this JDK, numbered in the
-#          order to install them: binary-backports at components/binary-backports/version, which the
-#          JDK's pkg requires, after each product its own manifest requires, at the version it names.
+#          order to install them: binary-backports' latest release, which is what an installed JDK
+#          runs with (its own updater keeps it current; packaging/requires names only the minimum the
+#          pkg accepts), after each product its own manifest requires, at the version it names.
 #          Prints each path, first to install first.
 set -eu
 [ $# -eq 1 ] || { echo "usage: scripts/fetch-requires.sh DIR" >&2; exit 2; }
@@ -12,7 +13,10 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 die() { echo "fetch-requires: $*" >&2; exit 1; }
 [ -n "${SHIPYARD_SCRIPTS:-}" ] || die "SHIPYARD_SCRIPTS is unset"
 mkdir -p "$DIR"
-bb="$(tr -d '[:space:]' < "$here/components/binary-backports/version")"
+min="$(awk '$1 == "binary-backports" { print $2 }' "$here/packaging/requires")"
+bb="$(gh api repos/Mavergreen/binary-backports/releases/latest --jq .tag_name)" || die "could not find binary-backports' latest release"
+[ "$(printf '%s\n%s\n' "$min" "$bb" | sort -t. -k1,1n -k2,2n | head -n 1)" = "$min" ] \
+  || die "binary-backports' latest release $bb is older than the minimum $min in packaging/requires"
 pkg="$(sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" binary-backports "$bb" "binary-backports-$bb.pkg" "$DIR")" \
   || die "could not fetch binary-backports $bb"
 x="$(mktemp -d "${TMPDIR:-/tmp}/fetch-requires.XXXXXX")"

@@ -643,7 +643,8 @@ that every cited one is defined here). Each says what was decided, why, and what
   itself (LWJGL's GLFW and OpenAL, JNA's `Native.load`) are out of scope for now (the maintainer's
   scope A, 2026-12-09); the `v1` contract leaves room for a later `dlopen` hook. Without binary-backports
   installed (the standalone archive) the hook finds no resolver and changes nothing; the pkg requires
-  binary-backports at `components/binary-backports/version` or later, so installing the JDK brings it. `tests/binary-backports-hook-test.sh` checks the decisions on any JDK 25, and
+  binary-backports at the minimum in `packaging/requires` or later. A binary-backports release never
+  rebuilds the JDK: it updates itself, and `vm-test` runs against its latest release. `tests/binary-backports-hook-test.sh` checks the decisions on any JDK 25, and
   `tests/binary-backports-hook-mavericks.sh`, from `tests/smoke-mavericks.sh`, checks a JNI and an FFM load on
   10.9 against a stand-in resolver. Cost: one java.base patch and a process start per new library
   the first time a JVM loads it. The trust check and the exec are not atomic (Java has no `fexecve`),
