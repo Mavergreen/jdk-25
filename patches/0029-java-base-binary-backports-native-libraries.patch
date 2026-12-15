@@ -9,7 +9,7 @@ Exit: none while binary-backports exists; delete it with binary-backports.
 
 --- /dev/null
 +++ b/src/java.base/share/classes/jdk/internal/loader/MavergreenBinaryBackports.java
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,410 @@
 +/*
 + * Mavergreen: binary-backports hook. A native library loaded from outside the JDK on Mac OS X 10.9 is offered to
 + * /usr/local/mavergreen/bin/binary-backports-resolve, which may answer with a copy fixed to run there.
@@ -31,6 +31,7 @@ Exit: none while binary-backports exists; delete it with binary-backports.
 +import java.util.concurrent.CompletableFuture;
 +import java.util.concurrent.ConcurrentHashMap;
 +import java.util.concurrent.TimeUnit;
++import java.util.concurrent.locks.LockSupport;
 +import java.util.function.Supplier;
 +
 +import jdk.internal.misc.VM;
@@ -149,20 +150,27 @@ Exit: none while binary-backports exists; delete it with binary-backports.
 +    /**
 +     * The answer for {@code k}, asked once per file however many threads load it. No lock is held while
 +     * the resolver runs, so a slow answer for one library holds up only the loads of that library.
++     * Waiting parks this thread, which uses up any unpark sent to it meanwhile; a caller that was
++     * unparked during the load would then park forever, so the permit is given back afterwards. An
++     * extra permit is harmless: LockSupport.park may always return spuriously.
 +     */
 +    private String answerFor(Key k, String path) {
-+        CompletableFuture<String> mine = new CompletableFuture<>();
-+        CompletableFuture<String> theirs = answers.putIfAbsent(k, mine);
-+        if (theirs != null) {
-+            return theirs.join(); // join() waits through interrupts and keeps them
-+        }
-+        String answer = path;
 +        try {
-+            answer = ask(path);
++            CompletableFuture<String> mine = new CompletableFuture<>();
++            CompletableFuture<String> theirs = answers.putIfAbsent(k, mine);
++            if (theirs != null) {
++                return theirs.join(); // join() waits through interrupts and keeps them
++            }
++            String answer = path;
++            try {
++                answer = ask(path);
++            } finally {
++                mine.complete(answer);
++            }
++            return answer;
 +        } finally {
-+            mine.complete(answer);
++            LockSupport.unpark(Thread.currentThread());
 +        }
-+        return answer;
 +    }
 +
 +    private static boolean isMachO(String path) throws IOException {
