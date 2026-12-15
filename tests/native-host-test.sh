@@ -151,8 +151,10 @@ cp "$t/nocode.dylib" "$t/nocode.before"
 "$cs" -f -s - --entitlements "$t/ent.plist" "$t/nocode.dylib" > "$t/o" 2>&1 || fail "the codesign shim failed on a codeless dylib: $(cat "$t/o")"
 cmp -s "$t/nocode.dylib" "$t/nocode.before" || fail "the codesign shim changed a codeless dylib 10.9's codesign_allocate cannot sign"
 grep -q 'left unsigned' "$t/o" || fail "the codesign shim left a codeless dylib unsigned without saying so: $(cat "$t/o")"
-/usr/bin/codesign -f -s - "$t/nocode.before" > /dev/null 2>&1 || fail "fixture: could not ad hoc sign $t/nocode.before"
-cp "$t/nocode.before" "$t/nocode.signed"
+# platform: 10.9's codesign_allocate cannot sign this dylib (the ruling R57 skip above), so lld signs the fixture
+# shellcheck disable=SC2086  # CC and the link flags are command lines
+$cc -fvisibility=hidden -mmacosx-version-min=10.9 -dynamiclib -Wl,-dead_strip $lk -Wl,-adhoc_codesign -o "$t/nocode.signed" "$t/nocode.c" > "$t/o" 2>&1 \
+  || fail "fixture: could not link $t/nocode.signed signed ad hoc: $(head -5 "$t/o")"
 "$cs" -f -s - "$t/nocode.signed" > "$t/o" 2>&1 || fail "the codesign shim did not re-sign a signed codeless dylib: $(cat "$t/o")"
 if grep -q 'left unsigned' "$t/o"; then fail "the codesign shim skipped a codeless dylib that already has LC_CODE_SIGNATURE"; fi
 echo "PASS: native-host"
