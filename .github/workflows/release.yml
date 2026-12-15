@@ -328,6 +328,45 @@ jobs:
             jtreg-work/*/report
           retention-days: 14
 
+  on-mavericks-javafx:
+    needs: [version-check, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: mavergreen-jdk-25, path: dist }
+      - name: Fetch binary-backports' latest release, and what it requires, in install order
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: sh scripts/fetch-requires.sh dist/requires
+      - name: Fetch the pinned JavaFX jars and SDK HelloFX runs with
+        run: sh scripts/fetch-javafx-smoke.sh dist/javafx
+      # spec: .superpowers/specs/2026-12-09-native-refit-design.md -- a developer naively installs JavaFX on 10.9 and it works
+      - name: Install the pkg and its requirements on Mac OS X 10.9, and run HelloFX three ways in an Aqua session
+        uses: Mavergreen/mavericks-vm@v1
+        env:
+          JDK_VERSION: ${{ needs.version-check.outputs.version }}
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: JDK_VERSION
+          aqua-session: true
+          run: |
+            s=0
+            for p in dist/requires/*.pkg "dist/jdk-$JDK_VERSION.pkg"; do
+              sudo -n /usr/sbin/installer -pkg "$p" -target / || { echo "installer refused $p"; s=1; break; }
+            done
+            if [ "$s" -eq 0 ]; then
+              /usr/local/bin/guest-macosx-aqua sh tests/javafx-smoke-mavericks.sh dist/javafx || s=$?
+              [ "$s" -eq 0 ] || { echo "tests/javafx-smoke-mavericks.sh exited $s (77, a skip, is a failure here)"; s=1; }
+            fi
+            rm -rf dist
+            exit "$s"
+
   scan:
     needs: [version-check, package]
     if: always() && needs.version-check.outputs.publish == 'yes'
@@ -337,7 +376,7 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [version-check, source, tests, build, package, vm-test, scan]
+    needs: [version-check, source, tests, build, package, vm-test, on-mavericks-javafx, scan]
     if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
@@ -353,7 +392,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, source, tests, build, package, vm-test, scan, publish, retry]
+    needs: [version-check, source, tests, build, package, vm-test, on-mavericks-javafx, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
