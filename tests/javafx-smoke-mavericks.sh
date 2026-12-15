@@ -7,6 +7,9 @@
 #            fat     one jar of those jars and HelloFX, on the class path
 #            sdk     --module-path of Gluon's SDK (IN/openjfx-*_osx-x64_bin-sdk.zip), whose natives
 #                    sit beside its jars and are not the Maven builds
+#          Then once more as a Mac with no accelerated OpenGL meets it (the mavericks-vm guest is one):
+#            no-gl   maven with Prism's order mtl,sw: 10.9 has no Metal, so binary-backports declines
+#                    libprism_mtl and JavaFX falls back to its software pipeline
 #          JAVAFX_SMOKE_IN (IN) is what scripts/fetch-javafx-smoke.sh fetched; unset, it skips. A run passes when java exits 0 having
 #          shown the window; upstream's natives crash on 10.9, so a pass means binary-backports'
 #          answers loaded. Prints the Prism pipeline each run used. 77 off 10.9.
@@ -49,21 +52,22 @@ run_limited() {
 
 failed=0
 one() {
-  name=$1; shift
+  name=$1; want=$2; shift 2
   rc=0; run_limited "$J/bin/java" -Duser.home="$T/home" -Dprism.verbose=true --enable-native-access=ALL-UNNAMED "$@" --quit || rc=$?
   pipe="$(sed -n 's/^Prism pipeline name = //p' "$T/run.out" | tail -1)"
-  if [ "$rc" -eq 0 ] && grep -q "^shown: JavaFX $v" "$T/run.out"; then
+  if [ "$rc" -eq 0 ] && grep -q "^shown: JavaFX $v" "$T/run.out" && case "$pipe" in *"$want"*) true ;; *) false ;; esac; then
     echo "ok $name (${pipe:-no pipeline named})"
   else
     echo "not ok $name: exit $rc"; tail -n 20 "$T/run.out"; failed=$((failed + 1))
   fi
 }
 for n in 1 2; do
-  one "maven $n" --module-path "$IN/jars" --add-modules javafx.controls -cp "$T/out" HelloFX
-  one "fat $n" -jar "$T/hellofx-fat.jar"
-  one "sdk $n" --module-path "$sdklib" --add-modules javafx.controls -cp "$T/out" HelloFX
+  one "maven $n" Pipeline --module-path "$IN/jars" --add-modules javafx.controls -cp "$T/out" HelloFX
+  one "fat $n" Pipeline -jar "$T/hellofx-fat.jar"
+  one "sdk $n" Pipeline --module-path "$sdklib" --add-modules javafx.controls -cp "$T/out" HelloFX
 done
+one "no-gl" SWPipeline -Dprism.order=mtl,sw --module-path "$IN/jars" --add-modules javafx.controls -cp "$T/out" HelloFX
 answers="$(find "$T/home/Library/Caches/Mavergreen/binary-backports" -name libglass.dylib 2>/dev/null | wc -l | tr -d ' ')"
 [ "$answers" -ge 2 ] || { echo "not ok: binary-backports answered libglass for $answers of 2 sources (Maven's, the SDK's)"; failed=$((failed + 1)); }
-[ "$failed" -eq 0 ] || fail "$failed of 7 checks"
-echo "PASS: javafx-smoke-mavericks (6 runs; binary-backports answered both Maven's and the SDK's natives)"
+[ "$failed" -eq 0 ] || fail "$failed of 8 checks"
+echo "PASS: javafx-smoke-mavericks (7 runs, one without accelerated OpenGL; binary-backports answered both Maven's and the SDK's natives)"
