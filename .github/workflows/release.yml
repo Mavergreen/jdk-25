@@ -283,7 +283,8 @@ jobs:
       #       smoke-mavericks fails where it is missing; only a `none` pin skips the leg
       - name: Fetch the pinned previous release's pkg for smoke-mavericks' upgrade leg
         run: sh scripts/fetch-previous-release.sh dist/previous
-      - name: Fetch the pkgs the JDK requires (binary-backports, and what it requires), in install order
+      - name: Fetch binary-backports' latest release, and what it requires, in install order
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: sh scripts/fetch-requires.sh dist/requires
       - name: Install the pkg on Mac OS X 10.9, smoke it, and run the ${{ matrix.root }} jtreg subset against the installed JDK
         uses: Mavergreen/mavericks-vm@v1

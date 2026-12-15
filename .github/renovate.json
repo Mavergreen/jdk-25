@@ -37,19 +37,6 @@
     },
     {
       "customType": "regex",
-      "description": "binary-backports, which the pkg requires at this release or later: patch 0029's hook asks its resolver for 10.9-fixed native libraries.",
-      "managerFilePatterns": [
-        "/^components/binary-backports/version$/"
-      ],
-      "matchStrings": [
-        "^(?<currentValue>\\S+)\\s*$"
-      ],
-      "depNameTemplate": "Mavergreen/binary-backports",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "regex:^(?<major>\\d{8})\\.(?<minor>\\d+)$"
-    },
-    {
-      "customType": "regex",
       "description": "ca-certs, the family's CA roots: lib/security/cacerts is built from its release's trusted roots, so a bump ships new roots and releases.",
       "managerFilePatterns": [
         "/^components/ca-certs/version$/"
