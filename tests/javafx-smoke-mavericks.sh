@@ -1,22 +1,21 @@
 #!/bin/sh
 # platform: macOS-only -- runs only on Mac OS X 10.9, in an Aqua session, with binary-backports installed
-#   usage: [JDK_HOME=<dir>] sh tests/javafx-smoke-mavericks.sh IN
+#   usage: JAVAFX_SMOKE_IN=<dir> [JDK_HOME=<dir>] sh tests/javafx-smoke-mavericks.sh
 #          Runs tests/javafx-smoke/HelloFX.java the three ways a developer gets JavaFX 25, each twice
 #          (the second from binary-backports' cache), on JDK_HOME (default /usr/local/mavergreen/jdk25):
 #            maven   --module-path of Maven Central's mac jars (IN/jars)
 #            fat     one jar of those jars and HelloFX, on the class path
 #            sdk     --module-path of Gluon's SDK (IN/openjfx-*_osx-x64_bin-sdk.zip), whose natives
 #                    sit beside its jars and are not the Maven builds
-#          IN is what scripts/fetch-javafx-smoke.sh fetched. A run passes when java exits 0 having
+#          JAVAFX_SMOKE_IN (IN) is what scripts/fetch-javafx-smoke.sh fetched; unset, it skips. A run passes when java exits 0 having
 #          shown the window; upstream's natives crash on 10.9, so a pass means binary-backports'
 #          answers loaded. Prints the Prism pipeline each run used. 77 off 10.9.
 set -eu
-[ "$#" -eq 1 ] || { echo "usage: sh tests/javafx-smoke-mavericks.sh IN" >&2; exit 2; }
-case "$(sw_vers -productVersion 2>/dev/null)" in
-  10.9|10.9.*) ;;
-  *) echo "SKIP javafx-smoke-mavericks: this is not Mac OS X 10.9"; exit 77 ;;
-esac
-IN="$(cd "$1" && pwd -P)"
+if [ -z "${JAVAFX_SMOKE_IN:-}" ]; then echo "SKIP javafx-smoke-mavericks: JAVAFX_SMOKE_IN is unset"; exit 77; fi
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -r | cut -d. -f1)" != 13 ]; then
+  echo "SKIP javafx-smoke-mavericks: this is not Mac OS X 10.9"; exit 77
+fi
+IN="$(cd "$JAVAFX_SMOKE_IN" && pwd -P)"
 here="$(cd "$(dirname "$0")" && pwd)"
 J="${JDK_HOME:-/usr/local/mavergreen/jdk25}"
 fail() { echo "FAIL javafx-smoke-mavericks: $*" >&2; exit 1; }

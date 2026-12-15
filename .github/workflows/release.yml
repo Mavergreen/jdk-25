@@ -361,7 +361,7 @@ jobs:
               sudo -n /usr/sbin/installer -pkg "$p" -target / || { echo "installer refused $p"; s=1; break; }
             done
             if [ "$s" -eq 0 ]; then
-              /usr/local/bin/guest-macosx-aqua sh tests/javafx-smoke-mavericks.sh dist/javafx || s=$?
+              JAVAFX_SMOKE_IN="$PWD/dist/javafx" /usr/local/bin/guest-macosx-aqua sh tests/javafx-smoke-mavericks.sh || s=$?
               [ "$s" -eq 0 ] || { echo "tests/javafx-smoke-mavericks.sh exited $s (77, a skip, is a failure here)"; s=1; }
             fi
             rm -rf dist
