@@ -53,6 +53,7 @@ public class BinaryBackportsHookTest {
         run("writableAncestorIsSkipped", BinaryBackportsHookTest::writableAncestorIsSkipped);
         run("slowLibraryHoldsUpNoOther", BinaryBackportsHookTest::slowLibraryHoldsUpNoOther);
         run("logFollowsSetErr", BinaryBackportsHookTest::logFollowsSetErr);
+        run("unparkDuringAskIsNotLost", BinaryBackportsHookTest::unparkDuringAskIsNotLost);
         if (failures > 0) {
             System.out.println("FAIL: binary-backports-hook (" + failures + " of " + cases + " cases)");
             System.exit(1);
@@ -329,6 +330,27 @@ public class BinaryBackportsHookTest {
         boolean stillInterrupted = Thread.interrupted();
         check(fixed.equals(got), "a pending interrupt does not stop the question, got " + got);
         check(stillInterrupted, "the interrupt is still pending afterwards");
+    }
+
+    /** jtreg's GetStackTraceALotWhenPinned unparks a virtual thread while its first runPinned loads a library. */
+    static void unparkDuringAskIsNotLost() throws Exception {
+        for (boolean virtual : new boolean[] { false, true }) {
+            World w = new World("sleep 1; exit 3");
+            String in = w.machO("libfoo.dylib");
+            long[] parkedMs = { -1 };
+            Runnable asker = () -> {
+                w.resolve(in);
+                long t = System.nanoTime();
+                java.util.concurrent.locks.LockSupport.parkNanos(5_000_000_000L);
+                parkedMs[0] = (System.nanoTime() - t) / 1_000_000;
+            };
+            Thread t = virtual ? Thread.ofVirtual().start(asker) : Thread.ofPlatform().start(asker);
+            Thread.sleep(300);
+            java.util.concurrent.locks.LockSupport.unpark(t);
+            t.join();
+            check(parkedMs[0] >= 0 && parkedMs[0] < 2_000, (virtual ? "virtual" : "platform")
+                + ": an unpark sent while the hook asks is still there afterwards; park waited " + parkedMs[0] + " ms");
+        }
     }
 
     static void twoOriginalsOneAnswerFallsBack() throws Exception {
