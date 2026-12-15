@@ -624,6 +624,9 @@ that every cited one is defined here). Each says what was decided, why, and what
   `RawNativeLibraries` (FFM) run `/usr/local/mavergreen/bin/binary-backports-resolve v1 <path>` with only `PATH`,
   `HOME` (`user.home`) and `TMPDIR` (`java.io.tmpdir`) set, and a 120 s timeout, after
   which it gets SIGTERM and, 2 s later, SIGKILL; an interrupt neither cuts the wait short nor is lost.
+  Nor is an unpark: waiting parks the loading thread, so the hook gives the park permit back after
+  every question (jtreg's GetStackTraceALotWhenPinned unparks a virtual thread mid-load, and hung
+  without it); an extra permit is harmless, as `LockSupport.park` may return spuriously.
   Its stdout is read while it runs: more than 4096 bytes stops it at once. After it exits the hook
   waits up to 2 s for the output to close, then takes a whole line even if a background child holds
   the output open; anything less is a bad answer.
