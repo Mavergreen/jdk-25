@@ -25,7 +25,9 @@ fail() { echo "FAIL javafx-smoke-mavericks: $*" >&2; exit 1; }
 [ -x "$J/bin/java" ] || fail "no $J/bin/java"
 [ -x /usr/local/mavergreen/bin/binary-backports-resolve ] || fail "binary-backports is not installed (no /usr/local/mavergreen/bin/binary-backports-resolve)"
 v="$(sed -n 's/^VERSION=//p' "$here/../components/javafx-smoke/version")"
-T="$(mktemp -d "${TMPDIR:-/tmp}/javafx-smoke.XXXXXX")"
+# platform: binary-backports refuses a cache under a directory others can write unless it is sticky, and $TMPDIR is
+#   not always sticky (one 10.9 host's is mode 777); /tmp on Mac OS X 10.9 is root's, mode 1777
+T="$(mktemp -d /tmp/javafx-smoke.XXXXXX)"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 trap 'exit 1' HUP INT TERM
