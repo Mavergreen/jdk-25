@@ -1,0 +1,1 @@
+Build-only change: the build now fetches GNU autoconf and m4 from backup mirrors when GNU's server is down; the JDK itself is unchanged.

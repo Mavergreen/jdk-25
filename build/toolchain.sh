@@ -439,6 +439,22 @@ jdk_ca_certs() {
   printf '%s\n' "$_cc_t"
 }
 
+# spec: tests/gnu-mirrors-test.sh -- ftp.gnu.org alone timed out seven times and stopped a release (run
+#       51758221083, 2026-12-25), so GNU's mirror redirector and kernel.org come first; the pinned SHA256,
+#       not the host, is what is trusted
+JDK_GNU_MIRRORS="${JDK_GNU_MIRRORS:-https://ftpmirror.gnu.org/gnu https://mirrors.kernel.org/gnu https://ftp.gnu.org/gnu}"
+jdk_gnu_fetch() ( # NAME VERSION SHA256 DIR: DIR/NAME-VERSION, unpacked from the first mirror serving SHA256
+  # shellcheck disable=SC1091
+  . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
+  _gf_t="$1-$2.tar.gz"; _gf_n=$1; _gf_sha=$3; _gf_d=$4
+  set --
+  for _gf_m in $JDK_GNU_MIRRORS; do set -- "$@" "$_gf_m/$_gf_n/$_gf_t"; done
+  # spec: tests/gnu-mirrors-test.sh -- a host that is down gets 3 tries, not 7: the next mirror is the retry
+  SHIPYARD_FETCH_TRIES="${SHIPYARD_FETCH_TRIES:-3}"
+  mkdir -p "$_gf_d" && shipyard_fetch_verified_any "$_gf_sha" "$_gf_d/$_gf_t" "$@" \
+    && shipyard_fetch_pinned "$1" "$_gf_sha" "$_gf_d" "$_gf_t"
+)
+
 # spec: PORT.md ruling R53 -- configure's autoconf is a pinned, fetched build input, not whatever a host
 #       happens to have on PATH
 jdk_autoconf() {
@@ -455,15 +471,12 @@ jdk_autoconf() {
   _ac_root="$(jdk_build_root)/toolchain"
   _ac_pre="$_ac_root/autoconf-$_ac_v-$(printf '%s' "$_ac_sha" | cut -c1-12)-m4-$_m4_v-$(printf '%s' "$_m4_sha" | cut -c1-12)"
   if [ ! -f "$_ac_pre/.complete" ]; then
-    # shellcheck disable=SC1091
-    . "$SHIPYARD_SCRIPTS/mavericks_fetch.sh"
     _m4_src="$_ac_root/src-$_m4_sha/m4-$_m4_v"
     _ac_src="$_ac_root/src-$_ac_sha/autoconf-$_ac_v"
     for _ac_p in "m4 $_m4_v $_m4_sha" "autoconf $_ac_v $_ac_sha"; do
       set -- $_ac_p
       [ -d "$_ac_root/src-$3/$1-$2" ] && continue
-      mkdir -p "$_ac_root/src-$3"
-      shipyard_fetch_pinned "https://ftp.gnu.org/gnu/$1/$1-$2.tar.gz" "$3" "$_ac_root/src-$3" "$1-$2.tar.gz" >&2 \
+      jdk_gnu_fetch "$1" "$2" "$3" "$_ac_root/src-$3" >&2 \
         || { echo "jdk_autoconf: could not fetch $1-$2.tar.gz" >&2; return 1; }
     done
     rm -rf "$_ac_pre" "$_ac_root/build-m4-$_m4_v" "$_ac_root/build-autoconf-$_ac_v"
