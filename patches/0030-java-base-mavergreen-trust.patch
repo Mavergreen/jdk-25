@@ -1,0 +1,634 @@
+What: SunJSSE uses ca-certs compiled anchors and enforces global and host-specific denials.
+Why on 10.9: the build-time cacerts snapshot cannot reflect Keychain trust decisions (PORT.md R70).
+Provenance: ours, implementing ca-certs trust-cases/CONSUMER.md.
+Exit: when upstream consumes the same trust policy.
+
+--- a/src/java.base/share/classes/sun/security/ssl/CertificateMessage.java
++++ b/src/java.base/share/classes/sun/security/ssl/CertificateMessage.java
+@@ -398,8 +398,8 @@
+                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                 int i = 0;
+                 for (byte[] encodedCert : encodedCerts) {
+-                    x509Certs[i++] = (X509Certificate)cf.generateCertificate(
+-                                    new ByteArrayInputStream(encodedCert));
++                    x509Certs[i++] = MavergreenTrust.parse(cf, encodedCert,
++                            null, List.of());
+                 }
+             } catch (CertificateException ce) {
+                 throw shc.conContext.fatal(Alert.BAD_CERTIFICATE,
+@@ -430,8 +430,9 @@
+                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                 int i = 0;
+                 for (byte[] encodedCert : encodedCerts) {
+-                    x509Certs[i++] = (X509Certificate)cf.generateCertificate(
+-                                    new ByteArrayInputStream(encodedCert));
++                    x509Certs[i++] = MavergreenTrust.parse(cf, encodedCert,
++                            MavergreenTrust.host(chc.conContext.transport),
++                            chc.getRequestedServerNames());
+                 }
+             } catch (CertificateException ce) {
+                 throw chc.conContext.fatal(Alert.BAD_CERTIFICATE,
+@@ -1188,8 +1189,8 @@
+                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                 int i = 0;
+                 for (CertificateEntry entry : certEntries) {
+-                    certs[i++] = (X509Certificate)cf.generateCertificate(
+-                                    new ByteArrayInputStream(entry.encoded));
++                    certs[i++] = MavergreenTrust.parse(cf, entry.encoded,
++                            null, List.of());
+                 }
+             } catch (CertificateException ce) {
+                 throw shc.conContext.fatal(Alert.BAD_CERTIFICATE,
+@@ -1252,8 +1253,9 @@
+                 CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                 int i = 0;
+                 for (CertificateEntry entry : certEntries) {
+-                    certs[i++] = (X509Certificate)cf.generateCertificate(
+-                                    new ByteArrayInputStream(entry.encoded));
++                    certs[i++] = MavergreenTrust.parse(cf, entry.encoded,
++                            MavergreenTrust.host(chc.conContext.transport),
++                            chc.getRequestedServerNames());
+                 }
+             } catch (CertificateException ce) {
+                 throw chc.conContext.fatal(Alert.BAD_CERTIFICATE,
+--- a/src/java.base/share/classes/sun/security/ssl/ClientHello.java
++++ b/src/java.base/share/classes/sun/security/ssl/ClientHello.java
+@@ -428,7 +428,7 @@
+                     }
+                 }
+ 
+-                if (!session.isRejoinable()) {
++                if (!session.isRejoinable() || !MavergreenTrust.resume(session)) {
+                     session = null;
+                     if (SSLLogger.isOn &&
+                             SSLLogger.isOn("ssl,handshake,verbose")) {
+@@ -978,7 +978,8 @@
+                 }
+ 
+                 boolean resumingSession =
+-                        (previous != null) && previous.isRejoinable();
++                        (previous != null) && previous.isRejoinable()
++                                && MavergreenTrust.resume(previous, shc.sslConfig.clientAuthType);
+                 if (!resumingSession) {
+                     if (SSLLogger.isOn &&
+                             SSLLogger.isOn("ssl,handshake,verbose")) {
+@@ -1319,7 +1320,8 @@
+                 }
+ 
+                 boolean resumingSession =
+-                        (previous != null) && previous.isRejoinable();
++                        (previous != null) && previous.isRejoinable()
++                                && MavergreenTrust.resume(previous, shc.sslConfig.clientAuthType);
+                 if (!resumingSession) {
+                     if (SSLLogger.isOn &&
+                             SSLLogger.isOn("ssl,handshake,verbose")) {
+--- /dev/null
++++ b/src/java.base/share/classes/sun/security/ssl/MavergreenTrust.java
+@@ -0,0 +1,385 @@
++// spec: ca-certs trust-cases/CONSUMER.md. One immutable build for the JVM's lifetime.
++package sun.security.ssl;
++
++import java.io.*;
++import java.net.Socket;
++import java.nio.file.*;
++import java.nio.file.attribute.BasicFileAttributes;
++import java.security.AlgorithmConstraints;
++import java.security.GeneralSecurityException;
++import java.security.MessageDigest;
++import java.security.cert.*;
++import java.util.*;
++import java.util.regex.Pattern;
++import javax.net.ssl.*;
++import jdk.internal.misc.VM;
++import sun.security.validator.PKIXValidator;
++import sun.security.validator.Validator;
++
++final class MavergreenTrust {
++    record Store(Set<X509Certificate> anchors, Set<String> global,
++                 Map<String, Set<String>> scoped, boolean broken) {}
++
++    private static final Path ROOT = Path.of("/usr/local/mavergreen/ca-certs/var/trust");
++    static final Store store = load();
++
++    static boolean useDefaults() {
++        return store != null && System.getProperty("javax.net.ssl.trustStore") == null;
++    }
++
++    private static boolean present(Path path) throws IOException {
++        try {
++            Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
++            return true;
++        } catch (NoSuchFileException absent) {
++            return false;
++        }
++    }
++
++    private static Store load() {
++        Path file = ROOT;
++        try {
++            if (!present(ROOT)) {
++                System.err.println("ca-certs missing at " + ROOT + ", using JDK trust settings");
++                return null;
++            }
++            long uid = VM.getuid();
++            file = ROOT.resolve("uid/" + uid + "/current");
++            if (uid == 0 || !present(file)) file = ROOT.resolve("system/current");
++            Path build = file.toRealPath();
++            file = build.resolve("format");
++            String format = Files.readString(file);
++            if (!format.matches("mavergreen-trust [123]\\n?")) throw new IOException();
++            int version = format.charAt("mavergreen-trust ".length()) - '0';
++            file = build.resolve("deny");
++            Set<String> global = new HashSet<>();
++            Map<String, Set<String>> scoped = new HashMap<>();
++            var rule = Pattern.compile("(?:host ([a-z0-9._-]{1,253}) )?"
++                    + "(sha1 [0-9a-f]{40}|(?:tbs-)?sha256 [0-9a-f]{64})");
++            for (String line : Files.readString(file).split("\n")) {
++                if (line.isEmpty() || line.startsWith("#")) continue;
++                var m = rule.matcher(line);
++                if (!m.matches() || (version == 1 && m.group(2).startsWith("tbs-"))) {
++                    throw new IOException();
++                }
++                String host = m.group(1);
++                if (host == null) global.add(m.group(2));
++                else {
++                    if (version < 3 || host.endsWith(".")) throw new IOException();
++                    scoped.computeIfAbsent(m.group(2), k -> new HashSet<>()).add(host);
++                }
++            }
++            Set<X509Certificate> anchors = new HashSet<>();
++            for (String name : List.of("keychain-anchors.pem", "bundle-anchors.pem")) {
++                file = build.resolve(name);
++                readAnchors(file, anchors);
++            }
++            return new Store(Set.copyOf(anchors), global, scoped, false);
++        } catch (IOException | GeneralSecurityException | RuntimeException e) {
++            System.err.println("ca-certs store-broken: " + file);
++            return new Store(Set.of(), Set.of(), Map.of(), true);
++        }
++    }
++
++    private static void readAnchors(Path file, Set<X509Certificate> anchors)
++            throws IOException, CertificateException {
++        var factory = CertificateFactory.getInstance("X.509");
++        StringBuilder pem = null;
++        for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.ISO_8859_1)) {
++            if (line.equals("-----BEGIN CERTIFICATE-----")) {
++                if (pem != null) throw new IOException();
++                pem = new StringBuilder();
++            } else if (line.equals("-----END CERTIFICATE-----")) {
++                if (pem == null) throw new IOException();
++                var in = new ByteArrayInputStream(Base64.getDecoder().decode(pem.toString()));
++                anchors.add((X509Certificate)factory.generateCertificate(in));
++                if (in.available() != 0) throw new IOException();
++                pem = null;
++            } else if (pem != null) {
++                pem.append(line.strip());
++            }
++        }
++        if (pem != null) throw new IOException();
++    }
++
++    private final Set<String> names = new HashSet<>();
++
++    private MavergreenTrust(String host, List<SNIServerName> sni) {
++        if (host != null && !host.isEmpty()) {
++            if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
++            if (!host.isEmpty()) names.add(host.toLowerCase(Locale.ROOT));
++        }
++        for (var name : sni) {
++            if (name.getType() == StandardConstants.SNI_HOST_NAME) {
++                try {
++                    names.add(new SNIHostName(name.getEncoded()).getAsciiName().toLowerCase(Locale.ROOT));
++                } catch (IllegalArgumentException ignored) {
++                    // An invalid extension supplies no reference identity.
++                }
++            }
++        }
++    }
++
++    static String host(SSLTransport transport) {
++        return transport instanceof SSLSocketImpl s ? s.referenceHost() : transport.getPeerHost();
++    }
++
++    static MavergreenTrust policy(Object peer, boolean clientCertificate) {
++        if (clientCertificate) return new MavergreenTrust(null, List.of());
++        SSLSession session = null;
++        String host = null;
++        if (peer instanceof SSLEngine engine) {
++            host = engine.getPeerHost();
++            session = engine.getHandshakeSession();
++        } else if (peer instanceof SSLSocketImpl socket) {
++            host = socket.referenceHost();
++            session = socket.getHandshakeSession();
++        } else if (peer instanceof SSLSocket socket && socket.isConnected()) {
++            session = socket.getHandshakeSession();
++        }
++        return new MavergreenTrust(host, session instanceof ExtendedSSLSession ext
++                ? ext.getRequestedServerNames() : List.of());
++    }
++
++    private boolean matches(String prefix, byte[] bytes, int start, int end) {
++        try {
++            var hash = MessageDigest.getInstance(prefix.equals("sha1") ? "SHA-1" : "SHA-256");
++            hash.update(bytes, start, end - start);
++            String key = prefix + " " + HexFormat.of().formatHex(hash.digest());
++            Set<String> hosts = store.scoped().get(key);
++            return store.global().contains(key) ||
++                    (hosts != null && (names.isEmpty() || !Collections.disjoint(names, hosts)));
++        } catch (GeneralSecurityException e) {
++            throw new AssertionError(e);
++        }
++    }
++
++    // Lift the signed element verbatim even when the outer envelope fails X.509 parsing.
++    private boolean denied(byte[] der) {
++        if (store == null) return false;
++        if (matches("sha256", der, 0, der.length) || matches("sha1", der, 0, der.length)) return true;
++        if (der.length < 4 || der[0] != 0x30) return false;
++        int start = 2 + (der[1] < 0 ? der[1] & 127 : 0);
++        if (start + 2 > der.length || der[start] != 0x30) return false;
++        int pos = start + 2;
++        int len = der[start + 1] & 255;
++        if (len >= 128) {
++            int count = len & 127;
++            if (count == 0 || pos + count > der.length) return false;
++            len = 0;
++            while (count-- > 0) {
++                if (len > (Integer.MAX_VALUE >> 8)) return false;
++                len = (len << 8) | (der[pos++] & 255);
++            }
++        }
++        return len <= der.length - pos && matches("tbs-sha256", der, start, pos + len);
++    }
++
++    static X509Certificate parse(CertificateFactory cf, byte[] raw, String host,
++                                 List<SNIServerName> sni) throws CertificateException {
++        var in = new ByteArrayInputStream(raw);
++        try {
++            var cert = (X509Certificate)cf.generateCertificate(in);
++            if (store != null && in.available() != 0) throw new CertificateException("Trailing bytes");
++            return cert;
++        } catch (CertificateException e) {
++            if (store != null && store.broken()) throw new CertificateException("store-broken", e);
++            if (new MavergreenTrust(host, sni).denied(raw)) throw new CertificateException("denied", e);
++            throw e;
++        }
++    }
++
++    void checkLeaf(X509Certificate[] chain) throws CertificateException {
++        if (store == null) return;
++        if (store.broken()) throw new CertificateException("store-broken");
++        if (chain != null && chain.length > 0 && denied(chain[0].getEncoded())) {
++            throw new CertificateException("denied");
++        }
++    }
++
++    // A failed validation has no returned path. Walk only issuer links from the leaf,
++    // stopping at an anchor. Never let an unrelated certificate in the message veto it.
++    void probe(X509Certificate[] chain, Collection<X509Certificate> anchors, boolean callback)
++            throws CertificateException {
++        checkLeaf(chain);
++        if (store == null || chain == null || chain.length == 0) return;
++        var candidates = new HashSet<>(anchors);
++        Collections.addAll(candidates, chain);
++        var pending = new ArrayDeque<X509Certificate>();
++        pending.add(chain[0]);
++        boolean hit = false;
++        while (!pending.isEmpty()) {
++            var cert = pending.remove();
++            if (denied(cert.getEncoded())) {
++                hit = true;
++                continue;
++            }
++            if (anchors.contains(cert)) {
++                if (callback) return;
++                continue;
++            }
++            var it = candidates.iterator();
++            while (it.hasNext()) {
++                var issuer = it.next();
++                if (!issuer.getSubjectX500Principal().equals(cert.getIssuerX500Principal())) continue;
++                try {
++                    cert.verify(issuer.getPublicKey());
++                } catch (GeneralSecurityException unrelated) {
++                    continue;
++                }
++                it.remove();
++                pending.add(issuer);
++            }
++        }
++        if (hit) throw new CertificateException("denied");
++    }
++
++    // PKIX clones its checkers. Keep the observation on this verification's policy.
++    private boolean pathDenied;
++
++    private final class Veto extends PKIXCertPathChecker {
++        @Override public void init(boolean forward) {}
++        @Override public boolean isForwardCheckingSupported() { return true; }
++        @Override public Set<String> getSupportedExtensions() { return Set.of(); }
++        @Override public void check(Certificate cert, Collection<String> unresolved)
++                throws CertPathValidatorException {
++            try {
++                if (denied(cert.getEncoded())) {
++                    pathDenied = true;
++                    throw new CertPathValidatorException("denied");
++                }
++            } catch (CertificateEncodingException e) {
++                throw new CertPathValidatorException(e);
++            }
++        }
++    }
++
++    X509Certificate[] validate(Validator original, boolean client, X509Certificate[] chain,
++            List<byte[]> responses, AlgorithmConstraints constraints, String authType)
++            throws CertificateException {
++        if (store == null) return original.validate(chain, null, responses, constraints, authType);
++        String variant = client ? Validator.VAR_TLS_CLIENT : Validator.VAR_TLS_SERVER;
++        var anchors = original.getTrustedCertificates();
++        try {
++            Validator validator;
++            if (original instanceof PKIXValidator pkix) {
++                var params = (PKIXBuilderParameters)pkix.getParameters().clone();
++                var allowed = new HashSet<TrustAnchor>();
++                for (var a : params.getTrustAnchors()) {
++                    if (a.getTrustedCert() == null || !denied(a.getTrustedCert().getEncoded())) {
++                        allowed.add(a);
++                    }
++                }
++                if (allowed.isEmpty()) throw new CertificateException("No trusted anchors");
++                try {
++                    params.setTrustAnchors(allowed);
++                } catch (java.security.InvalidAlgorithmParameterException e) {
++                    throw new CertificateException(e);
++                }
++                params.addCertPathChecker(new Veto());
++                validator = Validator.getInstance(Validator.TYPE_PKIX, variant, params);
++            } else {
++                var allowed = new HashSet<X509Certificate>();
++                for (var cert : anchors) if (!denied(cert.getEncoded())) allowed.add(cert);
++                validator = Validator.getInstance(Validator.TYPE_SIMPLE, variant, allowed);
++            }
++            var clean = new ArrayList<X509Certificate>();
++            var staples = new ArrayList<byte[]>();
++            for (int i = 0; i < chain.length; i++) {
++                if (!denied(chain[i].getEncoded())) {
++                    clean.add(chain[i]);
++                    if (i < responses.size()) staples.add(responses.get(i));
++                }
++            }
++            var result = validator.validate(clean.toArray(X509Certificate[]::new), null,
++                    staples, constraints, authType);
++            for (var cert : result) {
++                if (denied(cert.getEncoded())) throw new CertificateException("denied");
++            }
++            return result;
++        } catch (CertificateException failure) {
++            if (pathDenied) throw new CertificateException("denied", failure);
++            probe(chain, anchors, false);
++            throw failure;
++        }
++    }
++
++    // A session does not retain the current request's identities. With scoped
++    // rules force a full handshake, otherwise recheck the cached peer certificates.
++    static boolean resume(SSLSession session) {
++        return resume(session, null);
++    }
++
++    static boolean resume(SSLSession session, ClientAuthType serverAuth) {
++        if (store == null) return true;
++        if (store.broken() || (serverAuth == null && !store.scoped().isEmpty())) return false;
++        try {
++            var policy = new MavergreenTrust(null, List.of());
++            for (var cert : session.getPeerCertificates()) {
++                if (policy.denied(cert.getEncoded())) return false;
++            }
++            return true;
++        } catch (SSLPeerUnverifiedException e) {
++            // A server that requested no client certificate has no peer chain to recheck.
++            return serverAuth == ClientAuthType.CLIENT_AUTH_NONE;
++        } catch (CertificateException e) {
++            return false;
++        }
++    }
++
++    static X509TrustManager wrap(X509TrustManager manager) {
++        if (manager instanceof X509TrustManagerImpl || store == null) return manager;
++        return new Guard((X509ExtendedTrustManager)manager);
++    }
++
++    private static final class Guard extends X509ExtendedTrustManager {
++        private final X509ExtendedTrustManager delegate;
++        Guard(X509ExtendedTrustManager delegate) { this.delegate = delegate; }
++        @Override public X509Certificate[] getAcceptedIssuers() { return delegate.getAcceptedIssuers(); }
++
++        private void check(X509Certificate[] chain, Object peer, boolean client)
++                throws CertificateException {
++            var policy = policy(peer, client);
++            policy.checkLeaf(chain);
++            var issuers = delegate.getAcceptedIssuers();
++            policy.probe(chain, issuers == null || issuers.length == 0
++                    ? store.anchors() : Arrays.asList(issuers), true);
++        }
++
++        @Override public void checkClientTrusted(X509Certificate[] chain, String type)
++                throws CertificateException {
++            check(chain, null, true);
++            delegate.checkClientTrusted(chain, type);
++        }
++
++        @Override public void checkClientTrusted(X509Certificate[] chain, String type, Socket peer)
++                throws CertificateException {
++            check(chain, peer, true);
++            delegate.checkClientTrusted(chain, type, peer);
++        }
++
++        @Override public void checkClientTrusted(X509Certificate[] chain, String type, SSLEngine peer)
++                throws CertificateException {
++            check(chain, peer, true);
++            delegate.checkClientTrusted(chain, type, peer);
++        }
++
++        @Override public void checkServerTrusted(X509Certificate[] chain, String type)
++                throws CertificateException {
++            check(chain, null, false);
++            delegate.checkServerTrusted(chain, type);
++        }
++
++        @Override public void checkServerTrusted(X509Certificate[] chain, String type, Socket peer)
++                throws CertificateException {
++            check(chain, peer, false);
++            delegate.checkServerTrusted(chain, type, peer);
++        }
++
++        @Override public void checkServerTrusted(X509Certificate[] chain, String type, SSLEngine peer)
++                throws CertificateException {
++            check(chain, peer, false);
++            delegate.checkServerTrusted(chain, type, peer);
++        }
++    }
++}
+--- a/src/java.base/share/classes/sun/security/ssl/PreSharedKeyExtension.java
++++ b/src/java.base/share/classes/sun/security/ssl/PreSharedKeyExtension.java
+@@ -431,7 +431,8 @@
+     private static boolean canRejoin(ClientHelloMessage clientHello,
+         ServerHandshakeContext shc, SSLSessionImpl s) {
+ 
+-        boolean result = s.isRejoinable() && (s.getPreSharedKey() != null);
++        boolean result = s.isRejoinable() && (s.getPreSharedKey() != null)
++                && MavergreenTrust.resume(s, shc.sslConfig.clientAuthType);
+ 
+         // Check protocol version
+         if (result && s.getProtocolVersion() != shc.negotiatedProtocol) {
+--- a/src/java.base/share/classes/sun/security/ssl/SSLContextImpl.java
++++ b/src/java.base/share/classes/sun/security/ssl/SSLContextImpl.java
+@@ -93,7 +93,7 @@
+                 // eat
+             }
+         }
+-        trustManager = chooseTrustManager(tm);
++        trustManager = MavergreenTrust.wrap(chooseTrustManager(tm));
+ 
+         secureRandom = Objects.requireNonNullElseGet(sr, SecureRandom::new);
+ 
+--- a/src/java.base/share/classes/sun/security/ssl/SSLSocketImpl.java
++++ b/src/java.base/share/classes/sun/security/ssl/SSLSocketImpl.java
+@@ -91,6 +91,11 @@
+     private final AppOutputStream   appOutput = new AppOutputStream();
+ 
+     private String                  peerHost;
++    private boolean reverseLookup;
++
++    String referenceHost() {
++        return reverseLookup ? null : peerHost;
++    }
+     private boolean                 autoClose;
+     private boolean                 isConnected;
+     private volatile boolean        tlsIsClosed;
+@@ -1639,6 +1644,7 @@
+             this.peerHost = inetAddress.getHostAddress();
+         } else {
+             // Use the underlying reverse host name resolution service.
++            reverseLookup = true;
+             this.peerHost = getInetAddress().getHostName();
+         }
+     }
+@@ -1651,6 +1657,7 @@
+     public void setHost(String host) {
+         socketLock.lock();
+         try {
++            reverseLookup = false;
+             this.peerHost = host;
+             this.conContext.sslConfig.serverNames =
+                     Utilities.addToSNIServerNameList(
+--- a/src/java.base/share/classes/sun/security/ssl/TrustStoreManager.java
++++ b/src/java.base/share/classes/sun/security/ssl/TrustStoreManager.java
+@@ -53,6 +53,9 @@
+      * in the default trusted KeyStore.
+      */
+     public static Set<X509Certificate> getTrustedCerts() throws Exception {
++        if (MavergreenTrust.useDefaults()) {
++            return MavergreenTrust.store.anchors();
++        }
+         return tam.getTrustedCerts(TrustStoreDescriptor.createInstance());
+     }
+ 
+@@ -60,6 +63,15 @@
+      * Return an instance of the default trusted KeyStore.
+      */
+     public static KeyStore getTrustedKeyStore() throws Exception {
++        if (MavergreenTrust.useDefaults()) {
++            KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
++            ks.load(null, null);
++            int i = 0;
++            for (var cert : MavergreenTrust.store.anchors()) {
++                ks.setCertificateEntry("mavergreen-" + i++, cert);
++            }
++            return ks;
++        }
+         return tam.getKeyStore(TrustStoreDescriptor.createInstance());
+     }
+ 
+--- a/src/java.base/share/classes/sun/security/ssl/X509TrustManagerImpl.java
++++ b/src/java.base/share/classes/sun/security/ssl/X509TrustManagerImpl.java
+@@ -145,7 +145,8 @@
+     }
+ 
+     private Validator checkTrustedInit(X509Certificate[] chain,
+-            String authType, boolean checkClientTrusted) {
++            String authType, boolean checkClientTrusted, MavergreenTrust policy)
++            throws CertificateException {
+         if (chain == null || chain.length == 0) {
+             throw new IllegalArgumentException(
+                 "null or zero-length certificate chain");
+@@ -154,6 +155,12 @@
+         if (authType == null || authType.isEmpty()) {
+             throw new IllegalArgumentException(
+                 "null or zero-length authentication type");
++        }
++
++        policy.checkLeaf(chain);
++        if (MavergreenTrust.store != null && trustedCerts.isEmpty() && pkixParams == null) {
++            policy.probe(chain, trustedCerts, false);
++            throw new CertificateException("No trusted anchors");
+         }
+ 
+         Validator v;
+@@ -195,7 +202,8 @@
+     private void checkTrusted(X509Certificate[] chain,
+             String authType, Socket socket,
+             boolean checkClientTrusted) throws CertificateException {
+-        Validator v = checkTrustedInit(chain, authType, checkClientTrusted);
++        var policy = MavergreenTrust.policy(socket, checkClientTrusted);
++        Validator v = checkTrustedInit(chain, authType, checkClientTrusted, policy);
+ 
+         X509Certificate[] trustedChain;
+         if ((socket != null) && socket.isConnected() &&
+@@ -227,7 +235,7 @@
+                 responseList =
+                         ((ExtendedSSLSession)session).getStatusResponses();
+             }
+-            trustedChain = v.validate(chain, null, responseList,
++            trustedChain = policy.validate(v, checkClientTrusted, chain, responseList,
+                     constraints, checkClientTrusted ? null : authType);
+ 
+             // check endpoint identity
+@@ -238,7 +246,7 @@
+                         trustedChain, identityAlg, checkClientTrusted);
+             }
+         } else {
+-            trustedChain = v.validate(chain, null, Collections.emptyList(),
++            trustedChain = policy.validate(v, checkClientTrusted, chain, Collections.emptyList(),
+                     null, checkClientTrusted ? null : authType);
+         }
+ 
+@@ -251,7 +259,8 @@
+     private void checkTrusted(X509Certificate[] chain,
+             String authType, SSLEngine engine,
+             boolean checkClientTrusted) throws CertificateException {
+-        Validator v = checkTrustedInit(chain, authType, checkClientTrusted);
++        var policy = MavergreenTrust.policy(engine, checkClientTrusted);
++        Validator v = checkTrustedInit(chain, authType, checkClientTrusted, policy);
+ 
+         X509Certificate[] trustedChain;
+         if (engine != null) {
+@@ -281,7 +290,7 @@
+                 responseList =
+                         ((ExtendedSSLSession)session).getStatusResponses();
+             }
+-            trustedChain = v.validate(chain, null, responseList,
++            trustedChain = policy.validate(v, checkClientTrusted, chain, responseList,
+                     constraints, checkClientTrusted ? null : authType);
+ 
+             // check endpoint identity
+@@ -292,7 +301,7 @@
+                         identityAlg, checkClientTrusted);
+             }
+         } else {
+-            trustedChain = v.validate(chain, null, Collections.emptyList(),
++            trustedChain = policy.validate(v, checkClientTrusted, chain, Collections.emptyList(),
+                     null, checkClientTrusted ? null : authType);
+         }
+ 

@@ -140,6 +140,10 @@ jobs:
           MAVERICKS_ROOT="$GITHUB_WORKSPACE"; export MAVERICKS_ROOT
           home="$(. build/toolchain.sh && jdk_jtreg "$(jdk_boot_jdk)")"
           COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/jtreg.tar.gz" -C "$home" .
+      - name: Cross-build the Swing accessibility probe for the Aqua guest
+        run: sh tests/accessibility/build.sh "$MAVERICKS_BUILD_ROOT/jdk-25/image" "$RUNNER_TEMP/SwingAX.dylib"
+      - uses: actions/upload-artifact@v7
+        with: { name: swing-ax, path: "${{ runner.temp }}/SwingAX.dylib", retention-days: 7 }
       - name: Pack the image, its build-info and its test natives
         run: |
           set -eu
@@ -283,7 +287,7 @@ jobs:
       #       smoke-mavericks fails where it is missing; only a `none` pin skips the leg
       - name: Fetch the pinned previous release's pkg for smoke-mavericks' upgrade leg
         run: sh scripts/fetch-previous-release.sh dist/previous
-      - name: Fetch binary-backports' latest release, and what it requires, in install order
+      - name: Fetch binary-backports, its requirements and the pinned ca-certs package
         env: { GH_TOKEN: "${{ github.token }}" }
         run: sh scripts/fetch-requires.sh dist/requires
       - name: Install the pkg on Mac OS X 10.9, smoke it, and run the ${{ matrix.root }} jtreg subset against the installed JDK
@@ -326,6 +330,7 @@ jobs:
             integration-probe.log
             jtreg-work/*/jtreg.log
             jtreg-work/*/report
+            jtreg-work/jdk/work/java/nio/channels/DatagramChannel/ManySourcesAndTargets.jtr
           retention-days: 14
 
   on-mavericks-javafx:
@@ -341,13 +346,15 @@ jobs:
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
         with: { name: mavergreen-jdk-25, path: dist }
-      - name: Fetch binary-backports' latest release, and what it requires, in install order
+      - name: Fetch binary-backports, its requirements and the pinned ca-certs package
         env: { GH_TOKEN: "${{ github.token }}" }
         run: sh scripts/fetch-requires.sh dist/requires
+      - uses: actions/download-artifact@v8
+        with: { name: swing-ax, path: dist }
       - name: Fetch the pinned JavaFX jars and SDK HelloFX runs with
         run: sh scripts/fetch-javafx-smoke.sh dist/javafx
       # spec: .superpowers/specs/2026-12-09-native-refit-design.md -- a developer naively installs JavaFX on 10.9 and it works
-      - name: Install the pkg and its requirements on Mac OS X 10.9, and run HelloFX three ways in an Aqua session
+      - name: Check JavaFX, Swing accessibility, print destinations and jpackage in Aqua on Mac OS X 10.9
         uses: Mavergreen/mavericks-vm@v1
         env:
           JDK_VERSION: ${{ needs.version-check.outputs.version }}
@@ -364,6 +371,12 @@ jobs:
               JAVAFX_SMOKE_IN="$PWD/dist/javafx" /usr/local/bin/guest-macosx-aqua sh tests/javafx-smoke-mavericks.sh || s=$?
               [ "$s" -eq 0 ] || { echo "tests/javafx-smoke-mavericks.sh exited $s (77, a skip, is a failure here)"; s=1; }
             fi
+            for check in accessibility print-destination jpackage; do
+              [ "$s" -eq 0 ] || break
+              /usr/local/bin/guest-macosx-aqua env JDK_HOME=/usr/local/mavergreen/jdk25 \
+                SWING_AX_LIB="$PWD/dist/SwingAX.dylib" sh "tests/$check-mavericks.sh" || s=$?
+              [ "$s" -eq 0 ] || { echo "$check exited $s (77, a skip, is a failure here)"; s=1; }
+            done
             rm -rf dist
             exit "$s"
 

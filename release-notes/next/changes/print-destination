@@ -1,0 +1,1 @@
+Java now stops a print job if the print service discards the requested file destination.

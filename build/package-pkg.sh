@@ -93,10 +93,13 @@ else
 fi
 :
 EOF
+set --
+while read -r product minimum || [ -n "$product" ]; do
+  set -- "$@" --requires "$product>=$minimum"
+done < "$MAVERICKS_ROOT/packaging/requires"
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$root" --product "$short" --name "JDK $line" \
   --group jdk --line "$line" --version "$V" --updater-app "$app" --scripts-out "$work/scripts" \
-  --postinstall-hook "$work/postinstall-hook" \
-  --requires "$(awk '$1 == "binary-backports" { print $1 ">=" $2 }' "$MAVERICKS_ROOT/packaging/requires")" >&2
+  --postinstall-hook "$work/postinstall-hook" "$@" >&2
 find "$root" -name '._*' -exec rm -f {} +
 
 cp "$MAVERICKS_ROOT/scripts/resources/Welcome.html" "$work/resources/"

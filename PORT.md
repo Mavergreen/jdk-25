@@ -239,8 +239,8 @@ that every cited one is defined here). Each says what was decided, why, and what
   `tests/jtreg.sh` passes `-nativepath` when given them.
 - **R30** UDP to a socket bound to one of the host's own non-loopback addresses, and multicast, are
   dropped on the multi-NIC 10.9 machine the gate was first run on (also from C and `nc`, so not the
-  JDK). Its exit is met: they pass on a single-NIC 10.9 in the mavericks-vm guest, so they live in
-  `tests/known-failures/x86_64-10.9-multihomed-host.txt` (R54), not the release gate's list.
+  JDK). The single-NIC guest usually passes these tests. ManySourcesAndTargets also
+  stalls intermittently there, so R54 handles that case in the release list.
 - **R31** `OutOfBand#id0` stays listed: its remaining case is a 10.9 kernel bug (normal data queued
   before an urgent mark is never reported readable by kqueue or poll; reproduced in C). R26's spin is
   fixed; a peer that mixes urgent and normal data can stall its own connection.
@@ -294,6 +294,20 @@ that every cited one is defined here). Each says what was decided, why, and what
   `tests/jtreg.sh` reads after the main list (`tests/jtreg.sh JDK tests/known-failures/x86_64-10.9.txt
   tests/known-failures/x86_64-10.9-multihomed-host.txt`), so the release gate is not blind to them.
   Cost: a native gate on that box must pass the overlay too.
+
+  The release list includes the intermittent ManySourcesAndTargets receive timeout.
+  `gh api --allow-escape-sequences repos/Mavergreen/jdk-25/actions/jobs/152432952326/logs`
+  showed `Error:  java/nio/channels/DatagramChannel/ManySourcesAndTargets.java` in run 49497886191.
+  That guest's original thread dump was unavailable. On a multihomed Mac running 10.9.5,
+  `java ManySourcesAndTargets` and `java -Djava.net.preferIPv4Stack=true ManySourcesAndTargets`
+  selected local interfaces and stopped after `testSend: reader waiting to receive at:`.
+  `jcmd $pid Thread.print` showed `DatagramChannelImpl.receive0` in `testSend` in both runs.
+  With the pinned test, `jtreg -agentvm -timeoutFactor:0.1 .../ManySourcesAndTargets.java`
+  reported `timed out after 12000 ms` and recorded the same wait and stack in the .jtr.
+  [JDK-8264385](https://bugs.openjdk.org/browse/JDK-8264385) tracks a similar timeout.
+  The guest cause is UNVERIFIED. Keep the test running. Accept only its 480000 ms timeout
+  with that native receive frame and an unmatched receive wait. Archive the .jtr, report
+  passes, and fail on assertions, other errors, missing evidence or a missing test.
 - **R55** A native 10.9 build is checked against the cross build by `build/compare-builds.sh`. Every
   file and every jmod, jar and zip entry must be in both images with the same bytes, except Mach-O,
   whose bytes may differ and are reported. An archive is compared by its entries, never its own bytes,
@@ -421,8 +435,9 @@ that every cited one is defined here). Each says what was decided, why, and what
   the text field. Tab still moves keyboard focus visibly. The gap is declared on `gui` as
   `on-target:accessibility` (ruling R65).
 
-  Exit: an informal-protocol bridge in `CommonComponentAccessibility` that makes VoiceOver read
-  GuiSmoke's hold-mode controls (QUEUE "jdk25: Swing is invisible to VoiceOver on 10.9").
+  Patch 0032 selects the existing informal-protocol peers on Mavericks. See
+  [the accessibility probe](docs/ACCESSIBILITY.md) for the current checks. Confirm spoken
+  output with the same GuiSmoke controls before retiring the R65 deviation.
 - **R62** `tests/java/GuiSmoke.java` judges its first `Robot.getPixelColor` read-back by which channel
   dominates, not against the sRGB it painted. Robot reads the display's colour space: on the 10.9 box,
   sRGB `#219e5b` read back as `#009d5b`, red 33 off. So:
@@ -447,26 +462,17 @@ that every cited one is defined here). Each says what was decided, why, and what
 
   Cost: a colour that keeps its dominant channel but is otherwise wrong passes the first read. Exit:
   a supported way to read the display's profile, then compare in that space.
-- **R63** GuiSmoke's `print` step prints through `PrinterJob` to a PostScript file, by a
-  `StreamPrintService`, and not to PDF.
-  - **Why not PDF:** macOS's `CPrinterJob` sends a job to a file (`NSPrintSaveJob`, PDF) only when its
-    own print dialog chose one: `setDestinationFile` sets `destinationAttr`, the only destination its
-    native print loop reads. A `Destination` attribute given to `print(attributes)` reaches
-    `RasterPrinterJob`'s `mDestination` and goes no further. So a dialog-free "print to PDF file"
-    through public API prints on the default printer instead.
-  - **Why PostScript is safe:** `CPrinterJob.print` returns through `spoolToService` for a
-    `StreamPrintService` before it touches the native path, so no queue or dialog is reachable. The
-    step also refuses to print unless the job's service is that stream.
-
-  Cost: the step proves `PrinterJob` and Java2D's print graphics, not AppKit's print path. On 10.9 a
-  user makes a PDF through the native print dialog's PDF button. Task 19's real-hardware pass checked
-  that by hand on 2026-11-08: a probe calling `PrinterJob.printDialog()` showed the native macOS
-  dialog, and PDF > Save as PDF wrote the page. The same pass found that Java's cross-platform dialog
-  (`JTable.print` uses it) offers Print To File, which by this ruling's reading reaches the real
-  printer. The maintainer cancelled it rather than try. The release notes warn of it, and the
-  controller's QUEUE tracks it. No untested `CPrinterJob` patch (the controller's ruling, 2026-11-07): a
-  wrong one prints on a real printer. Exit: a patch that makes `CPrinterJob` honour a `Destination`
-  attribute, tested where no printer queue exists, if the maintainer wants that path automated.
+- **R63** GuiSmoke prints to a PostScript stream. Keep the native file destination check separate
+  and never submit a job to test it. On 10.9.5, `java --add-opens java.desktop/sun.lwawt.macosx=ALL-UNNAMED ProbePrint`
+  called only `setAttributes` and `getDestinationFile` on .29. The installed IPP service returned
+  `supported=true` and `native input=/private/tmp/j25rel.QqixxB/No printing.pdf`. This corrects
+  the earlier assumption that the cross-platform dialog always loses its file path.
+  `JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/print-destination-mavericks.sh` on .29 gave
+  `unsupported destination silently discarded` for a simulated service rejecting Destination.
+  With patch 0031 loaded via `--patch-module=java.desktop`, the same test reported
+  `PASS file destination retained or explicitly refused`. A rejected destination now raises
+  PrinterException before the native print loop. Physical output and cross-platform PDF creation
+  are UNVERIFIED. The native PDF button wrote the page in the 2026-11-08 hardware test.
 - **R64** GuiSmoke never calls `Desktop.browse` unless asked (`SMOKE_GUI_BROWSE=1`), the controller's
   ruling of 2026-11-07. `CDesktopPeer`'s browse sends any URI to the default browser:
   `URLForApplicationToOpenURL:` on `https:`, then that app opens it. On the 10.9 box that's a running
@@ -653,3 +659,21 @@ that every cited one is defined here). Each says what was decided, why, and what
   the first time a JVM loads it. The trust check and the exec are not atomic (Java has no `fexecve`),
   so only root and the JVM's own user may be able to swap anything on the way, and neither gains by
   it. Exit: none while binary-backports exists; delete `patches/0029` with binary-backports.
+- **R70** SunJSSE reads the compiled ca-certs store once per JVM (patch 0030, Shipyard QUEUE 286).
+  The contract is `/usr/local/mavergreen/ca-certs/share/ca-certs/trust-cases/CONSUMER.md`.
+  Use the real UID's current build if present, otherwise the system build. Root uses the system build.
+  Read the files from one resolved directory. R34 still supplies the standalone fallback when the
+  trust tree is absent. An unreadable or malformed build fails closed until restart.
+  Explicit roots replace the default anchors and remain subject to certificate denials.
+  Filter anchors and path candidates per verification, preserving the correspondence between
+  certificates and stapled OCSP responses. Probe failed paths for denials, including when the
+  anchor set is empty. A custom manager exposes no selected path, so check the leaf and follow
+  signed issuer links to its advertised issuers or the compiled anchors before calling it.
+  For format 3 use the client's reference host and SNI. Without a reference identity, apply all
+  scoped denials. Recheck cached peer certificates on resumption and require a full handshake
+  when checking a server under host rules or the peer chain cannot be checked. A server
+  requesting no client certificate can resume a session with no client chain.
+  Run `JDK_HOME=/usr/local/mavergreen/jdk25 sh tests/trust-consumer-mavericks.sh` on the candidate
+  image. It relocates the store in a test-only module patch. No runtime path override ships.
+  Scope is SunJSSE. Independent TLS providers and application code that validates certificates
+  outside JSSE are outside this hook. Exit when upstream implements the ca-certs contract.

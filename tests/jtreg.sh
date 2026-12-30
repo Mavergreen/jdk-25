@@ -158,6 +158,20 @@ for root in $roots; do
     { print root ":" $1 >> (d "/ran") }
     END { printf "%d %d %d\n", p, f, e; exit bad }' "$report/text/summary.txt" > "$t/counts" \
     || fail "$root: $(cat "$t/counts")"
+  # spec: PORT.md R54 -- JDK-8264385 covers a receive timeout, not every possible failure.
+  if [ "$root" = jdk ]; then
+    udp=java/nio/channels/DatagramChannel/ManySourcesAndTargets.java
+    if grep -Fxq "jdk:$udp" "$t/failing" && grep -Fxq "jdk:$udp" "$t/listed"; then
+      jtr="$work/jdk/work/${udp%.java}.jtr"
+      awk -v id="$udp" '$1 == id && $2 == "Error." && / timed out after 480000 ms / { found=1 }
+        END { exit !found }' "$report/text/summary.txt" &&
+      awk '/at sun[.]nio[.]ch[.]DatagramChannelImpl[.]receive0[(]/ { blocked=1 }
+           /^test(Send|Receive): reader waiting to receive at:/ { waiting=1 }
+           /^received datagram from / { waiting=0 }
+           END { exit !(waiting && blocked) }' "$jtr" || fail "$udp failed outside the known receive timeout (see $jtr)"
+      echo "known receive timeout: $udp (JDK-8264385, see $jtr)"
+    fi
+  fi
   read -r p f e < "$t/counts"
   [ $((p + f + e)) -gt 0 ] || fail "$root: jtreg ran no tests ($results)"
   said() { printf '%s\n' "$results" | tr -d , | sed -n "s/.*[:;] $1: \([0-9][0-9]*\).*/\1/p"; }

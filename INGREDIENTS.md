@@ -24,6 +24,7 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 ## Runtime requires
 
 - binary-backports
+- ca-certs
 
 ## Versioning
 
@@ -43,7 +44,9 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 
 ## Trust
 
-- trust: deviates: QUEUE 286: frozen build-time cacerts, no keychain
+- trust: mavergreen-trust 1 and 2: tests/trust-consumer-mavericks.sh
+
+SunJSSE also supports format 3 host rules (R70). The package requires the compiler at run time.
 
 ## Conformance deviations
 
@@ -63,4 +66,4 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 - native-codesign:build/toolchain.sh: on Mac OS X 10.9 only, `build/build-jdk.sh` hands configure `jdk_codesign_shim` as `CODESIGN` (PORT.md ruling R57), a wrapper around `/usr/bin/codesign`: 10.9's codesign refuses `--remove-signature` on every thin x86_64 binary, so the shim takes that call as a no-op, and 10.9's `codesign_allocate` (cctools-862) cannot sign an unsigned Mach-O whose sectionless segment sits at file offset 0, so the shim leaves exactly those unsigned and says so; the cross build passes no `CODESIGN`; exit: the family has a codesign that 10.9 builds can use (QUEUE "family: a codesign that 10.9 builds can use (retires jdk-25's R57 shim)"), configure's `CODESIGN` points at it, then this line and jdk_codesign_shim are deleted
 - platform-patch:patches/0028-hotspot-zgc-reserve-fixed.patch: XNU 10.9's mmap ignores a hint in the address space's first free hole, so ZGC, which needs its exact address, now and then failed to start; the patch reserves with mach_vm_map(VM_FLAGS_FIXED) (PORT.md ruling R68). Not in Recaulk yet because Recaulk has other work first, not because it is hard: Recaulk accepted the fix; exit: Recaulk QUEUE "mmap honors a free address hint on 10.9 (from jdk-25, 2026-12-07)", then patches/0028 and this line are deleted
 - unsigned:*: Linux has no codesign and ld64.lld's -adhoc_codesign makes 10.9's dyld log every signed library it loads to stderr, so the Linux build's Mach-O are unsigned where a Mac's build signs them ad hoc (PORT.md ruling R67); exit: a family signer that writes codesign's special slots and requirements on Linux (shipyard QUEUE "Linux-built Mach-Os are unsigned where macOS builds were ad-hoc signed"), then this line is deleted
-- on-target:accessibility: Swing components are invisible to VoiceOver on 10.9 (the menu bar and window chrome are announced; the Swing field, button and label cannot be reached); exit: an informal-protocol bridge in CommonComponentAccessibility makes VoiceOver read GuiSmoke's hold-mode controls (QUEUE "jdk25: Swing is invisible to VoiceOver on 10.9")
+- on-target:accessibility: the Swing AppKit bridge has automated coverage but spoken VoiceOver output on 10.9 still needs confirmation with GuiSmoke (PORT.md R61, R65). Exit when VoiceOver reads the controls and follows focus.

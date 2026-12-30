@@ -1,0 +1,19 @@
+What: refuse a requested file destination that did not reach the macOS printer job.
+Why on 10.9: a service rejecting Destination left the native destination unset
+  with no error in PrintDestination.java (PORT.md R63).
+Provenance: ours.
+Exit: upstream refuses this case or guarantees that file output survives.
+
+--- a/src/java.desktop/macosx/classes/sun/lwawt/macosx/CPrinterJob.java
++++ b/src/java.desktop/macosx/classes/sun/lwawt/macosx/CPrinterJob.java
+@@ -187,6 +187,10 @@
+     @Override
+     protected void setAttributes(PrintRequestAttributeSet attributes) throws PrinterException {
+         super.setAttributes(attributes);
++        if (attributes != null && attributes.get(Destination.class) != null
++                && destinationAttr == null) {
++            throw new PrinterException("Print service rejected the requested file destination");
++        }
+ 
+         if (attributes == null) {
+             return;

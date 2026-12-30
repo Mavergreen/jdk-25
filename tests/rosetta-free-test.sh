@@ -35,6 +35,7 @@ done
 # spec: PORT.md ruling R18 -- every script that runs a JDK's tools, and why that never runs x86_64 translated
 inventory='tests/build-jdk-test.sh gated
 tests/smoke-runtime.sh gated
+tests/trust-consumer-mavericks.sh gated
 tests/smoke-gui.sh gated
 tests/legacysmoke-closerace-test.sh gated
 tests/jtreg.sh gated
@@ -43,6 +44,10 @@ scripts/gen-link-opt.sh on-target
 tests/zgc-reserve-mavericks.sh on-target
 tests/binary-backports-hook-mavericks.sh on-target
 tests/javafx-smoke-mavericks.sh on-target
+tests/accessibility-mavericks.sh on-target
+tests/gradle-kotlin-mavericks.sh on-target
+tests/print-destination-mavericks.sh on-target
+tests/jpackage-mavericks.sh on-target
 tests/smoke-usr-bin.sh gated
 tests/smoke-usr-bin-test.sh gated
 build/toolchain.sh native: the boot JDK, built for this host, and jtreg built with it

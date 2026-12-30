@@ -5,6 +5,7 @@
 #          order to install them: binary-backports' latest release, which is what an installed JDK
 #          runs with (its own updater keeps it current; packaging/requires names only the minimum the
 #          pkg accepts), after each product its own manifest requires, at the version it names.
+#          Also fetch the ca-certs release that supplied the image's cacerts.
 #          Prints each path, first to install first.
 set -eu
 [ $# -eq 1 ] || { echo "usage: scripts/fetch-requires.sh DIR" >&2; exit 2; }
@@ -30,5 +31,11 @@ while r="$(sh "$SHIPYARD_SCRIPTS/pkg_read.sh" plist "$x/bb" "requires:$n" 2>/dev
   echo "$DIR/$n-${p##*/}"
   n=$((n + 1))
 done
+mv "$pkg" "$DIR/$n-${pkg##*/}"
+echo "$DIR/$n-${pkg##*/}"
+n=$((n + 1))
+ca="$(cat "$here/components/ca-certs/version")"
+pkg="$(sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" ca-certs "$ca" "ca-certs-$ca.pkg" "$DIR")" \
+  || die "could not fetch ca-certs $ca"
 mv "$pkg" "$DIR/$n-${pkg##*/}"
 echo "$DIR/$n-${pkg##*/}"

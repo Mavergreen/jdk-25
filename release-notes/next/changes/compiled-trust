@@ -1,0 +1,1 @@
+Java TLS now uses Keychain and ca-certs trust decisions, including host-specific certificate denials, after you restart your Java applications.

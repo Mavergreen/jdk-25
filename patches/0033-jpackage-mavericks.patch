@@ -1,0 +1,42 @@
+What: jpackage creates unsigned app images on Mavericks when signing was not requested.
+  Its default launcher plist targets the same 10.9.5 floor as the JDK package.
+Why on 10.9: the default ad-hoc signing step failed on jspawnhelper and the unmodified
+  plist declared 10.11 (commands and results in docs/JPACKAGE.md).
+Provenance: ours.
+Exit: remove the signing change when Mavericks can ad-hoc sign the bundled runtime.
+  Keep the app floor aligned with the JDK installer.
+
+--- a/src/jdk.jpackage/macosx/classes/jdk/jpackage/internal/MacPackagingPipeline.java
++++ b/src/jdk.jpackage/macosx/classes/jdk/jpackage/internal/MacPackagingPipeline.java
+@@ -51,6 +51,7 @@
+ import javax.xml.stream.XMLOutputFactory;
+ import javax.xml.stream.XMLStreamException;
+ import javax.xml.stream.XMLStreamWriter;
++import jdk.internal.util.OSVersion;
+ import jdk.jpackage.internal.PackagingPipeline.AppImageBuildEnv;
+ import jdk.jpackage.internal.PackagingPipeline.ApplicationImageTaskAction;
+ import jdk.jpackage.internal.PackagingPipeline.BuildApplicationTaskID;
+@@ -312,6 +313,12 @@
+ 
+         final var app = env.app();
+ 
++        // The default ad-hoc step fails on Mavericks. Leave unsigned builds
++        // unsigned and retain the usual signing path for --mac-sign.
++        if (!app.sign() && OSVersion.current().compareTo(new OSVersion(10, 10)) < 0) {
++            return;
++        }
++
+         final var codesignConfigBuilder = CodesignConfig.build();
+         app.signingConfig().ifPresent(codesignConfigBuilder::from);
+ 
+--- a/src/jdk.jpackage/macosx/classes/jdk/jpackage/internal/resources/Info-lite.plist.template
++++ b/src/jdk.jpackage/macosx/classes/jdk/jpackage/internal/resources/Info-lite.plist.template
+@@ -3,7 +3,7 @@
+ <plist version="1.0">
+  <dict>
+   <key>LSMinimumSystemVersion</key>
+-  <string>10.11</string>
++  <string>10.9.5</string>
+   <key>CFBundleDevelopmentRegion</key>
+   <string>English</string>
+   <key>CFBundleAllowMixedLocalizations</key>

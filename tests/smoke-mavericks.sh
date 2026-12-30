@@ -113,6 +113,9 @@ JDK_HOME="$prefix" sh "$here/smoke-runtime.sh" --network || rc=$?
 [ "$rc" -eq 0 ] || fail "smoke-runtime --network exited $rc (77, cannot execute, is a failure on this box)"
 echo "ok smoke-runtime --network"
 rc=0
+JDK_HOME="$prefix" sh "$here/trust-consumer-mavericks.sh" || rc=$?
+[ "$rc" -eq 0 ] || fail "trust-consumer-mavericks exited $rc (77 is a failure on this box)"
+rc=0
 JDK_HOME="$prefix" sh "$here/zgc-reserve-mavericks.sh" || rc=$?
 [ "$rc" -eq 0 ] || fail "zgc-reserve-mavericks exited $rc (77 is a failure on this box)"
 echo "ok zgc-reserve-mavericks"

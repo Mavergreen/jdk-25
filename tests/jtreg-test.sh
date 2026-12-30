@@ -25,12 +25,17 @@ r=""; root=""
 for a; do
   case "$a" in
     -r:*) r="${a#-r:}" ;;
+    -w:*) work="${a#-w:}" ;;
     */test/hotspot/jtreg:*) root=hotspot ;;
     */test/jdk/* | */test/jdk:*) root=jdk ;;
   esac
 done
 printf '%s\n' "$*" > "$FAKE_DIR/args.$root"
 printf '%s\n' "$JT_JAVA" > "$FAKE_DIR/jt_java.$root"
+if [ "$root" = jdk ] && [ -f "$FAKE_DIR/udp.jtr" ]; then
+  mkdir -p "$work/java/nio/channels/DatagramChannel"
+  cp "$FAKE_DIR/udp.jtr" "$work/java/nio/channels/DatagramChannel/ManySourcesAndTargets.jtr"
+fi
 s="$FAKE_DIR/$root.summary"
 if [ -f "$s" ]; then mkdir -p "$r/text"; cp "$s" "$r/text/summary.txt"; fi
 p=0; f=0; e=0
@@ -102,6 +107,29 @@ case "$j" in *java/lang*|*hotspot*) echo "FAIL jdk ran outside the subset: $j"; 
 [ "$(cat "$t/fake/jt_java.jdk")" = "$t/jdk/bin/java" ] || { echo "FAIL jtreg itself did not run on the JDK under test"; exit 1; }
 n="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)"; n=$((n / 2)); [ "$n" -ge 1 ] || n=1
 case " $h " in *" -conc:$n "*) ;; *) echo "FAIL default -conc is not half the CPUs ($n): $h"; exit 1 ;; esac
+
+# spec: PORT.md R54 -- allow only the recorded receive hang, never an assertion or another timeout.
+udp=java/nio/channels/DatagramChannel/ManySourcesAndTargets.java
+echo "jdk:$udp  # receive-timeout: JDK-8264385" >> "$t/known"
+echo "$udp Passed. Execution successful" >> "$t/fake/jdk.summary"
+passes "UDP passes are visible"
+says "^stale: jdk:$udp" "UDP pass"
+sed '$d' "$t/fake/jdk.summary" > "$t/base"
+for status in 'Failed. Wrong sender' 'Error. Could not start VM'; do
+  { cat "$t/base"; echo "$udp $status"; } > "$t/fake/jdk.summary"
+  fails "UDP $status"
+done
+{ cat "$t/base"; echo "$udp Error. '/jdk/bin/java' timed out after 480000 ms (elapsed time including timeout handling 480123 ms)"; } > "$t/fake/jdk.summary"
+fails "UDP missing timeout evidence"
+echo 'testSend: reader waiting to receive at: /127.0.0.1:3210' > "$t/fake/udp.jtr"
+echo 'received datagram from /127.0.0.1:4321' >> "$t/fake/udp.jtr"
+fails "UDP stalled elsewhere"
+echo 'testReceive: reader waiting to receive at: /192.0.2.1:4321' >> "$t/fake/udp.jtr"
+fails "UDP timeout without receive stack"
+echo '    at sun.nio.ch.DatagramChannelImpl.receive0(java.base/Native Method)' >> "$t/fake/udp.jtr"
+passes "UDP stalled in receive"
+says 'known receive timeout' "UDP diagnostic"
+fixture; cp "$t/fx/known.txt" "$t/known"
 
 conc=3; passes "JTREG_CONC=3"
 case " $(cat "$t/fake/args.jdk") " in *" -conc:3 -vmoption:-XX:MaxRAMPercentage=8.33333 "*) ;; *)
