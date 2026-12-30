@@ -44,6 +44,9 @@ scripts/gen-link-opt.sh on-target
 tests/zgc-reserve-mavericks.sh on-target
 tests/binary-backports-hook-mavericks.sh on-target
 tests/javafx-smoke-mavericks.sh on-target
+tests/javafx-ax/run.sh on-target
+tests/javafx-desktop/run.sh on-target
+tests/javafx-optional/run.sh on-target
 tests/accessibility-mavericks.sh on-target
 tests/gradle-kotlin-mavericks.sh on-target
 tests/print-destination-mavericks.sh on-target

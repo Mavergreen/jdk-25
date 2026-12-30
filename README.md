@@ -43,6 +43,9 @@ How the GUI is tested:
   [accessibility tree](docs/ACCESSIBILITY.md), file destinations and application packaging.
   The headless guests run the JDK and HotSpot tests.
 
+See [JavaFX on Mavericks](docs/JAVAFX.md) for window styles, scaling, clipboard and drag tests,
+VoiceOver, and the native dependencies blocking media and WebView.
+
 ## Limitations
 
 - **VoiceOver:** Swing now exposes controls to Mavericks through AppKit's legacy accessibility
