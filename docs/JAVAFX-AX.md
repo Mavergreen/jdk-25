@@ -1,8 +1,7 @@
 # JavaFX accessibility on Mavericks
 
-VoiceOver navigation and caption output worked in a Mavericks guest with
-the published .31 JDK. The test checked the caption panel, so audio output
-remains **UNVERIFIED**. The probe never enables VoiceOver or requests
+VoiceOver navigation, caption output and recorded speech worked in a
+Mavericks guest with the published .31 JDK. The probe never enables VoiceOver or requests
 control of other applications.
 
 ## Repeat the check
@@ -49,6 +48,27 @@ text”, then “Say hello button”. Control–Option–Space activated the but
 Three Control–Option–Left presses returned to the label and the panel showed
 “Hello, Mavericks”. The fixture used a synthetic password. It never appeared
 in the observed captions. The first attempt's cause remains UNVERIFIED.
+
+## Recorded speech
+
+On 2026-12-30 a fresh 10.9.5 guest with .31, binary-backports 20261222.10
+and Recaulk 20261214.1 ran the same fixture. QEMU used
+`-audiodev wav,id=speech,path=voice.wav,out.frequency=48000 -device usb-audio,bus=usb.0,audiodev=speech`.
+Core Audio was set to the guest's QEMU USB device for both default and
+system output. A separate `say 'Checking audio output on Mavericks'`
+control produced a recognizable recording.
+
+With VoiceOver active, `JAVAFX_SMOKE_IN="$PWD" sh javafx-ax/run.sh --listen`
+ran without an explicit Cocoa load. The test clicked in the name field,
+tabbed twice, activated the button with Control–Option–Space and pressed
+Control–Option–Left three times, pausing between actions.
+
+The guest output was recorded directly, resampled to 16 kHz mono and
+transcribed locally with faster-whisper 1.2.1, base.en, beam size 5.
+The transcript included “mavericks”, “secure text”, “say hello button”,
+“press say hello button” and “hello, mavericks”, in order. The synthetic
+password did not appear in the transcript. This verifies synthesized speech
+in the output stream. No human listening or speaker-quality test was performed.
 
 ## Guest comparison with VoiceOver off
 

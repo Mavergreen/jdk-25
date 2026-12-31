@@ -21,14 +21,52 @@ JavaFX 25.0.5.1 macOS Maven jars. The command below printed eight
 | EXTENDED | Requires `-Djavafx.enablePreview=true`. Without it `Stage.initStyle` reported a preview-feature exception. With it the mask was `0x800f`. The content still measured 360 × 140 in a 360 × 162 frame and the title bar remained visible. Allow for a conventional title bar on 10.9. |
 | Scaling | Both windows reported output scale 1 matching AppKit. A 2× snapshot measured 720 × 280. Both windows retained their colors at the sampled screen positions after requesting render scale 2 and again after restoring native scale. |
 
-A forced render scale exercises rendering on a 1× display. Native HiDPI
-and moving a window between displays of different scales remain **UNVERIFIED**.
+The guest check exercises rendering on a 1× display.
 Even after enabling display resolution modes in the test guest and rebooting,
 `CGDisplayCopyAllDisplayModes` with `kCGDisplayShowDuplicateLowResolutionModes`
 returned one mode, 1280 × 800 with 1280 backing pixels across.
 
 [VoiceOver and accessibility](JAVAFX-AX.md) have additional limitations.
 [Media and WebView](JAVAFX-OPTIONAL.md) fail at native library loading.
+
+## Physical Retina check
+
+On 2026-12-30, `system_profiler SPDisplaysDataType` on a MacBookPro10,1
+running 10.9.5 reported a built-in Retina LCD at 2880 × 1800. The .31 JDK
+and pinned Maven jars ran from a temporary directory with private copies of
+the resolved JavaFX libraries from binary-backports 20261222.10 and Recaulk
+20261225.2. No system packages were changed.
+
+Both `-Dprism.order=es2,sw` and `-Dprism.order=sw` printed `PASS FXRetina`.
+The verbose Prism log confirmed ES2Pipeline and SWPipeline respectively.
+JavaFX selected 2× output and 2× rendering without overrides. AppKit reported
+a 1440 × 900-point screen and converted the window's 320 × 120-point content
+to 640 × 240 backing pixels. The check measures window geometry. Image quality
+and moving between screens of different scales remain **UNVERIFIED**.
+
+To repeat with an installed JDK, binary-backports and clang22, set
+`JAVAFX_SMOKE_IN` to the directory containing the pinned jars and run
+from the checkout in a logged-in session. The probe only opens its own
+window. It needs no mouse, clipboard or screen capture access.
+
+```sh
+set -e
+j=/usr/local/mavergreen/jdk25
+fx=$(cd "$JAVAFX_SMOKE_IN/jars" && pwd)
+out=$(mktemp -d /private/tmp/fx-retina.XXXXXX)
+/usr/local/mavergreen/clang22/bin/clang -dynamiclib -framework AppKit \
+    -framework Foundation -framework CoreGraphics -lobjc \
+    -I"$j/include" -I"$j/include/darwin" tests/javafx-desktop/FXRetina.m -o "$out/FXRetina.dylib"
+"$j/bin/javac" --module-path "$fx" --add-modules javafx.controls \
+    -d "$out" tests/javafx-desktop/FXRetina.java
+for order in es2,sw sw; do
+    (cd "$out" && "$j/bin/java" -Dprism.order="$order" -Dprism.verbose=true \
+        --enable-native-access=ALL-UNNAMED,javafx.graphics --module-path "$fx" \
+        --add-modules javafx.controls -cp . FXRetina) >"$out/$order.log" 2>&1
+    cat "$out/$order.log"
+    grep -qx 'PASS FXRetina' "$out/$order.log"
+done
+```
 
 ## Repeat the desktop check
 
