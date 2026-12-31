@@ -429,30 +429,11 @@ that every cited one is defined here). Each says what was decided, why, and what
     (behind `@available(macOS 10.15, *)`, `patches/0006`);
   - the compat guard, selectors included, which passed before and after.
 
-  Cost: the accessibility classes implement the 10.10 `NSAccessibility` protocol (`accessibilityRole`
-  and the rest), and 10.9's AppKit asks the informal protocol (`accessibilityAttributeValue:`)
-  instead, and nothing on 10.9 bridges the two. Nothing crashes, but VoiceOver on 10.9 cannot reach
-  a Swing component.
-
-  Measured (Task 18), the maintainer's VoiceOver pass on 10.9.5, 2026-11-08, against the gui image
-  cdad3e6 in GuiSmoke's hold mode (`SMOKE_GUI_HOLD=1`). The verdict is **partial**:
-
-  | Row | Control | Heard |
-  |---|---|---|
-  | 1 | Smoke menu, in the screen's menu bar (AppKit's own `NSMenu`) | "Smoke menu, one item", then "say hello" |
-  | 2 | "Your name:" text field (Swing) | unreachable |
-  | 3 | "Say hello" button (Swing) | unreachable |
-  | 4 | the label the button sets (Swing) | unreachable |
-  | 5 | the window | "GuiSmoke VoiceOver window", and its title-bar buttons |
-
-  Ctrl-Option-Right cycles only the title-bar controls. The VoiceOver cursor never enters the
-  content, and it does not follow keyboard focus: it stayed on the close button while focus was in
-  the text field. Tab still moves keyboard focus visibly. The gap is declared on `gui` as
-  `on-target:accessibility` (ruling R65).
-
-  Patch 0032 selects the existing informal-protocol peers on Mavericks. See
-  [the accessibility probe](docs/ACCESSIBILITY.md) for the current checks. Confirm spoken
-  output with the same GuiSmoke controls before retiring the R65 deviation.
+  The 2026-11-08 GuiSmoke check on cdad3e6 reached the native menu and window but
+  could not reach Swing controls. Patch 0032 selects the existing informal-protocol
+  peers on Mavericks. On 2026-12-30 the [GuiSmoke audio check](docs/ACCESSIBILITY.md)
+  on .31 reached the field, followed Tab to the button, activated it and read back
+  “Hello, Ada” from the changed label.
 - **R62** `tests/java/GuiSmoke.java` judges its first `Robot.getPixelColor` read-back by which channel
   dominates, not against the sRGB it painted. Robot reads the display's colour space: on the 10.9 box,
   sRGB `#219e5b` read back as `#009d5b`, red 33 off. So:
@@ -498,13 +479,8 @@ that every cited one is defined here). Each says what was decided, why, and what
   Cost: browse's LaunchServices path runs only in the opt-in run, which browses a small `file:` page
   and asks for an eye check: Task 19's hands-on pass. Exit: none needed; a smoke must not drive the
   maintainer's own browser.
-- **R65** The `on-target:accessibility` deviation (Swing invisible to VoiceOver on 10.9, R61) was
-  declared on `gui`, beside the flag flip, not on `main`. Until the GUI release, `main`'s JDK was
-  headless by default (`patches/0013`), so no Swing window reached AppKit, and `on-target:gui`
-  declared GUI unsupported. The gap reaches users only in the release that turns the GUI on. Task
-  20's gating commit deleted `on-target:gui`; this line stays until its exit.
-
-  Cost: before the GUI release, `main`'s `INGREDIENTS.md` didn't list the gap. Exit: as R61's.
+- **R65** Retired the `on-target:accessibility` deviation after the 10.9.5
+  VoiceOver test in R61 confirmed focus tracking and spoken control names.
 - **R66** The 10.9 close race is fixed in Recaulk (20261109.1, from its main at 3c30f56, and later),
   not in a jdk-25 patch: the maintainer's ruling that portability fixes live in Recaulk. libnio's
   `close` and `dup2`, and libnet's `close`, bind to Recaulk's. `jdk_link_flags` passes the pinned
