@@ -100,9 +100,10 @@ fi
 want="$(find "$roots" -name '*.pem' | wc -l | tr -d ' ')"
 grep -q "^Your keystore contains $want entries\$" "$T/cacerts" \
   || fail "lib/security/cacerts: $(grep '^Your keystore contains' "$T/cacerts" || echo 'no count'), but ca-certs $(jdk_pin ca-certs) has $want trusted roots"
-# platform: ISRG Root X1 (SHA-1 CA:BD:2A:79:...), Let's Encrypt's root; a file name's alias is lowercase
-grep -q '^cabd2a79a1076a31f21d253635cb039d4329a5e8\.pem \[jdk\],' "$T/cacerts" \
-  || fail "lib/security/cacerts has no ISRG Root X1 (cabd2a79a1076a31f21d253635cb039d4329a5e8.pem [jdk])"
+"${keytool%/keytool}/java" "$here/java/CheckCacerts.java" "$roots" "$img/lib/security/cacerts" \
+  || fail "lib/security/cacerts differs from the pinned ca-certs roots"
+grep -q '^letsencryptisrgx1 \[jdk\],' "$T/cacerts" \
+  || fail "lib/security/cacerts has no letsencryptisrgx1 [jdk] alias"
 echo "ok cacerts: $want roots from ca-certs $(jdk_pin ca-certs)"
 # spec: PORT.md ruling R18 -- tests/smoke-mavericks.sh checks the installed JDK's keytool -cacerts against
 #       this count in the 10.9 guest, which cannot fetch ca-certs itself, so build-info.txt carries it
@@ -113,6 +114,14 @@ grep -qx "ca-certs-roots=$want" "${JDK_BUILD_INFO:-$(jdk_build_root)/build-info.
 #       JTREG_NATIVEPATH on Mac OS X 10.9: present for both roots, and built for x86_64 only: a universal
 #       binary's file(1) line names x86_64 too, so it is refused first.
 nat="${JDK_TEST_NATIVES:-$(jdk_build_root)/test-natives}"
+gtest="$nat/hotspot/gtest/server"
+[ -x "$gtest/gtestLauncher" ] && [ -s "$gtest/libjvm.dylib" ] || fail "missing HotSpot GoogleTest binaries"
+for f in "$gtest/gtestLauncher" "$gtest/libjvm.dylib"; do
+  case "$(file -b "$f")" in
+    Mach-O\ 64-bit*x86_64*) ;;
+    *) fail "expected x86_64 Mach-O: $f" ;;
+  esac
+done
 for r in hotspot jdk; do
   [ -n "$(ls "$nat/$r/jtreg/native" 2>/dev/null)" ] || fail "no test natives in $nat/$r/jtreg/native"
   find "$nat/$r/jtreg/native" -type f | while IFS= read -r f; do

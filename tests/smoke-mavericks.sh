@@ -89,6 +89,11 @@ esac
 
 [ "$(installed_version)" = "$JDK_VERSION" ] || fail "the installed manifest version is '$(installed_version)', not $JDK_VERSION"
 echo "ok manifest: $JDK_VERSION"
+os="$(sw_vers -productVersion)"
+"$prefix/bin/java" -XshowSettings:properties -version >"$work/properties" 2>&1 || fail "cannot read Java properties"
+reported="$(sed -n 's/^ *os.version = //p' "$work/properties")"
+[ "$reported" = "$os" ] || fail "Java os.version is '$reported', expected $os"
+echo "ok os.version: $reported"
 # spec: PORT.md ruling R28 -- the postinstall writes the archive
 [ -s "$prefix/lib/server/classes.jsa" ] \
   || fail "the postinstall wrote no $prefix/lib/server/classes.jsa; /var/log/install.log says why"
@@ -103,9 +108,8 @@ case "$roots" in ''|*[!0-9]*) fail "$bi records no ca-certs-roots=<count> (artif
   || { cat "$work/cacerts" >&2; fail "the installed keytool -list -cacerts failed"; }
 grep -q "^Your keystore contains $roots entries\$" "$work/cacerts" \
   || fail "the installed keytool -list -cacerts: $(grep '^Your keystore contains' "$work/cacerts" || echo 'no count'), not $roots"
-# platform: ISRG Root X1 (SHA-1 CA:BD:2A:79:...), Let's Encrypt's root; a file name's alias is lowercase
-grep -q '^cabd2a79a1076a31f21d253635cb039d4329a5e8\.pem \[jdk\],' "$work/cacerts" \
-  || fail "the installed cacerts has no ISRG Root X1 (cabd2a79a1076a31f21d253635cb039d4329a5e8.pem [jdk])"
+grep -q '^letsencryptisrgx1 \[jdk\],' "$work/cacerts" \
+  || fail "the installed cacerts has no letsencryptisrgx1 [jdk] alias"
 echo "ok cacerts: $roots roots, ISRG Root X1 among them"
 
 rc=0

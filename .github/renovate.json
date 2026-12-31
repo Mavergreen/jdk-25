@@ -9,6 +9,20 @@
   ],
   "customManagers": [
     {
+      "customType": "regex",
+      "description": "GoogleTest for HotSpot jtreg only. Update the verified tarball hash on each bump.",
+      "managerFilePatterns": [
+        "/^components/googletest/version$/"
+      ],
+      "matchStrings": [
+        "VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\s+SHA256=[0-9a-f]{64}"
+      ],
+      "depNameTemplate": "google/googletest",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
       "description": "The OpenJDK 25 source (own upstream), moved as GA alone: a jdk25u GA tag, jdk-25.X.Y[.Z[.W]]-ga, which also names CA respins such as jdk-25.0.5.0.3-ga, and never an EA build (ruling R46). .github/workflows/pins-bot.yml then fills REF and DIGEST (scripts/resolve-ga.sh: the build tag and commit GA names) and TARBALL_SHA256 on the PR's branch, and moves the jtreg pin and its deps to the JTREG_VERSION that source's make/conf/github-actions.conf names (ruling R48; there is no Renovate rule for jtreg alone, since only the jdk source says which jtreg is right); until it has, build/derive-upstream-version.sh refuses to give a version and every build stops. UPSTREAM_VERSION is derived from REF, not managed here.",
       "customType": "regex",
       "managerFilePatterns": [
@@ -134,6 +148,16 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "GoogleTest source archive hashes need manual verification before merging a tag change.",
+      "matchDepNames": [
+        "google/googletest"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "Update SHA256 in components/googletest/version for the codeload tag archive used by build/fetch-gtest.sh. Check the pinned JDK's make/conf/github-actions.conf and run the HotSpot guest suite."
+      ]
+    },
     {
       "description": "Only jdk25u GA tags of the 25 update train (jdk-25.X.Y[.Z[.W]]-ga, five parts for a CA respin such as 25.0.5.0.3) are proposed; build tags (jdk-25.X.Y+N, which include every EA build) and the next release's tags are not (ruling R46). REF, DIGEST and the tarball pin are filled by .github/workflows/pins-bot.yml on the PR's branch.",
       "matchDepNames": [

@@ -62,10 +62,32 @@ $CC --version >/dev/null 2>&1 || fail "'$CC --version' does not run"
 [ -f "$RECAULK_LIB" ] || fail "RECAULK_LIB=$RECAULK_LIB missing"
 [ -d "$RECAULK_INCLUDE" ] || fail "RECAULK_INCLUDE=$RECAULK_INCLUDE missing"
 [ -f "$CLANG22/lib/libc++.a" ] || fail "no libc++.a in clang22 at $CLANG22/lib, which jdk_link_flags links"
+w="$(mktemp -d "$(jdk_build_root)/toolchain-test.XXXXXX")"
+trap 'rm -rf "$w"' EXIT
+overlay="$(jdk_processinfo_overlay "$SDKROOT")" || fail "jdk_processinfo_overlay failed"
+cat > "$w/props.m" <<'EOF'
+#import <Foundation/Foundation.h>
+#include <sys/clonefile.h>
+_Static_assert(CLONE_NOOWNERCOPY == 0x0002, "unexpected clonefile flag");
+int main(void) {
+    @autoreleasepool {
+        NSOperatingSystemVersion v = [[NSProcessInfo processInfo] operatingSystemVersion];
+        printf("%ld.%ld.%ld\n", (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion);
+    }
+}
+EOF
+# shellcheck disable=SC2086
+$CC "-isystem$RECAULK_INCLUDE" "-ivfsoverlay$overlay" "$w/props.m" -framework Foundation -lobjc -o "$w/props" \
+  || fail "the 10.9 SDK with Recaulk could not build the os.version and clonefile probe"
+if jdk_host_is_109; then
+  version="$("$w/props")" || fail "NSProcessInfo operatingSystemVersion failed"
+  # platform: guarded macOS-only call -- jdk_host_is_109 requires Darwin 13
+  expected="$(sw_vers -productVersion)"
+  [ "$version" = "$expected" ] || fail "NSProcessInfo reported $version, expected $expected"
+  echo "ok NSProcessInfo operatingSystemVersion: $version"
+fi
 if [ "$(uname -s)" = Linux ]; then
   for v in OTOOL LIPO STRINGS; do eval "[ -x \"\${$v:-}\" ]" || fail "$v is not set to an executable off macOS"; done
-  w="$(mktemp -d "$(jdk_build_root)/toolchain-test.XXXXXX")"
-  trap 'rm -rf "$w"' EXIT
   d="$(jdk_host_tools "$w/tools")" || fail "jdk_host_tools failed"
   for x in otool install_name_tool lipo strip nm ar ranlib objdump SetFile xattr dsymutil mig; do
     [ -x "$d/$x" ] || fail "jdk_host_tools wrote no $x"

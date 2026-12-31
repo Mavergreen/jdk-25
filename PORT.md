@@ -16,15 +16,12 @@ what, why on 10.9, provenance and exit.
 | `patches/0001-build-deployment-target-10.9.patch` | x86_64 deployment target 10.9 | never |
 | `patches/0002-build-no-metal.patch` | no Metal in configure, link or shaders | never |
 | `patches/0003-hotspot-no-map-jit-on-x86_64.patch` | `MAP_JIT` only on aarch64 | never on x86_64 |
-| `patches/0004-java-props-os-version-guard.patch` | `os.version` without `-[NSProcessInfo operatingSystemVersion]` | Recaulk back-fills the method |
 | `patches/0005-nio-udp-disconnect-bsd.patch` | UDP disconnect without `disconnectx` | Recaulk back-fills `disconnectx` |
 | `patches/0006-desktop-launchservices.patch` | `Desktop` opens via LaunchServices before 10.15 | never |
 | `patches/0007-nio-no-secure-directory-stream-on-10.9.patch` | no `SecureDirectoryStream` where libSystem lacks `renameat` (10.9), checked at run time | Recaulk gains an fd-relative `renameat`, then delete this patch |
 | `patches/0008-build-mig-target-arch.patch` | `mig -arch <target>` for the serviceability agent's `mach_exc` stubs | upstream passes the target arch to mig |
 | `patches/0009-hotspot-memmap-vm-memory-tags.patch` | memory-map printer skips `VM_MEMORY_*` tags the 10.9 SDK lacks | never |
 | `patches/0010-hotspot-thread-name-size-header.patch` | `MAXTHREADNAMESIZE` from `<sys/proc_info.h>` | never |
-| `patches/0011-nio-clone-noownercopy.patch` | `CLONE_NOOWNERCOPY` where `<sys/clonefile.h>` lacks it | Recaulk defines it |
-| `patches/0012-java-props-os-version-declaration.patch` | declares `-[NSProcessInfo operatingSystemVersion]` for `0004` against the 10.9 SDK | with `0004`: a Recaulk back-fill |
 | `patches/0014-build-appkit-natives-sdk.patch` | the four AppKit natives build against `MAVERGREEN_APPKIT_SDK` (the 11.3 pin) at 10.9 (ruling R16) | the family SDK declaration facility widened to AppKit |
 | `patches/0015-java2d-opengl-only.patch` | Java2D uses OpenGL, never Metal (was `patches-gui/0001`) | never |
 | `patches/0016-appkit-system-colors.patch` | system colors without 10.14 selectors (was `patches-gui/0004`) | never |
@@ -49,11 +46,6 @@ against clang22's libc++ headers, and the 10.9 SDK's libc++ lacks instantiations
 The same flags reach the C-only libraries too, so every link also passes `-Wl,-dead_strip_dylibs`,
 and only a binary that takes a symbol from `libc++abi` keeps its load command.
 
-Not a patch: `lib/security/cacerts` holds the family ca-certs release's trusted roots
-(`--with-cacerts-src`, ruling R34), so each alias is that bundle's fingerprint file name, such as
-`cabd2a79a1076a31f21d253635cb039d4329a5e8.pem [jdk]` for ISRG Root X1, not upstream's friendly name
-(`letsencryptisrgx1 [jdk]`). A script that looks a root up by upstream's alias finds nothing.
-
 Not a patch: 10.9's `/usr/libexec/java_home` and `/usr/bin` Java stubs list a JDK bundle only when its
 `Info.plist` has `CFBundleExecutable` and `Contents/MacOS` holds that file, so
 `build/jdk-bundle-Info.plist.in` names `libjli.dylib` and `build/package-pkg.sh` links
@@ -71,8 +63,7 @@ Hiker159/jdk-macos-legacy at commit `70d25ea1d6f7292c8e926e9efe112f949800ae10` (
 tag this repo pins) and `docs/MAVERICKS.md`. The patch applies cleanly to our pinned tree. Every hunk
 is classified below into one of three classes:
 
-- **Recaulk**: the hunk exists only because 10.9's libSystem lacks a generic function. Recaulk
-  provides the function, so the JDK carries no patch for it; the JDK links Recaulk instead.
+- **Recaulk**: Recaulk supplies a missing function or SDK declaration, so the JDK carries no patch for it.
 - **JDK-headless**: a JDK-specific change every build needs, GUI or not; the name is from release 1,
   which shipped headless. Carried in `patches/`, applied by shipyard's `apply_patches.sh`.
 - **JDK-GUI**: AppKit, Java2D or accessibility. Carried in `patches/` too since release 2's GUI work
@@ -108,7 +99,7 @@ Hunks are numbered in the order they appear for each file in `mavericks.patch`.
 | `src/hotspot/os/posix/os_posix.cpp` | 3/5 | `javaTimeMillis` uses the macro | Recaulk | `clock_gettime` | already in Recaulk |
 | `src/hotspot/os/posix/os_posix.cpp` | 4/5 | `javaTimeSystemUTC` uses the macro | Recaulk | `clock_gettime` | already in Recaulk |
 | `src/hotspot/os/posix/os_posix.cpp` | 5/5 | `javaTimeNanos` uses the macro | Recaulk | `clock_gettime` | already in Recaulk |
-| `src/java.base/macosx/native/libjava/java_props_macosx.c` | 1/1 | `os.version`: guard `-[NSProcessInfo operatingSystemVersion]` (10.10+) with `respondsToSelector:`, else upstream's `SystemVersion.plist` fallback | JDK-headless | `patches/0004-java-props-os-version-guard.patch` | a Recaulk back-fill of `-[NSProcessInfo operatingSystemVersion]` |
+| `src/java.base/macosx/native/libjava/java_props_macosx.c` | 1/1 | Guard `-[NSProcessInfo operatingSystemVersion]` | Recaulk | `foundation-processinfo-version-v1` | 10.9.5 provides the method and Recaulk supplies the declaration |
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 1/2 | include `<dlfcn.h>` | Recaulk | `clonefile` | already in Recaulk (macports-legacy-support `clonefile.c`, returns `ENOTSUP`) |
 | `src/java.base/macosx/native/libnio/fs/BsdNativeDispatcher.c` | 2/2 | `clonefile` via `dlsym`, `ENOTSUP` when absent so `Files.copy` falls back | Recaulk | `clonefile` | already in Recaulk |
 | `src/java.base/macosx/native/libnio/fs/legacy_macos_fs.h` | 1/1 | new header: `futimens`/`utimensat`/`fchmodat` fallbacks over `futimes`/`utimes`/`lutimes`/`chmod`/`lchmod` | Recaulk | `futimens`, `utimensat`, `fchmodat` | already in Recaulk (macports-legacy-support `utimensat.c`, `atcalls.c`) |
@@ -168,9 +159,12 @@ Totals: 16 Recaulk, 22 JDK-headless, 10 JDK-GUI.
 - **UDP disconnect is a JDK patch, not a Recaulk `disconnectx`.** The JDK already has a BSD path and
   uses it on every other BSD; a generic `disconnectx` would have to answer for TCP and MPTCP as well.
   A Recaulk `disconnectx` is the exit.
-- **`os.version` is a JDK patch.** `-[NSProcessInfo operatingSystemVersion]` is a Foundation method,
-  not a C function, and Recaulk back-fills no Objective-C methods yet; the JDK already falls back to
-  `SystemVersion.plist`. A Recaulk back-fill of the method is the exit.
+- **Recaulk supplies the declarations for `os.version` and file cloning.** Shipyard materializes
+  `foundation-processinfo-version-v1` as a clang VFS overlay for the pinned 10.9 SDK's
+  `NSProcessInfo.h`. The JDK calls Foundation directly. On 2026-12-30 with Recaulk 20261225.2,
+  `sh tests/toolchain-test.sh` on Mavericks printed `ok NSProcessInfo operatingSystemVersion: 10.9.5`
+  and compiled the assertion that Recaulk's `sys/clonefile.h` defines `CLONE_NOOWNERCOPY` as
+  `0x0002`. This retires patches 0004, 0011 and 0012.
 - **Metal off in the build is headless; Java2D's choice of pipeline is GUI.** Upstream does not allow
   `--enable-headless-only` on macOS, so every macOS build compiles and links `libawt`, `libawt_lwawt`,
   `libsplashscreen` and `libosxui`; `libawt` (loaded headless, for images and fonts) links
@@ -247,10 +241,19 @@ that every cited one is defined here). Each says what was decided, why, and what
 - **R33** ZGC is enabled: it builds against the 10.9 SDK unpatched, and jtreg `gc/z` and
   `tier1_gc_2` pass natively on 10.9.5.
 - **R34** `lib/security/cacerts` is built from the family `ca-certs` product's trusted roots, pinned
-  in `components/ca-certs/version`.
+  in `components/ca-certs/version`. Before configure, `build/CacertsAliases.java` stages
+  copies of those PEMs for `--with-cacerts-src`. A certificate with identical DER in the
+  pinned JDK source gets its OpenJDK alias. For other roots the name uses the subject's
+  common name or organization plus 12 hexadecimal digits from the SHA-256 fingerprint.
+  An alias collision fails the build. The image test compares every root with the pin.
+  On 2026-12-30, running the pinned `GenerateCacerts.java` on the staged files and then
+  `keytool -list -keystore "$out/cacerts" </dev/null` reported 109 entries, including
+  `letsencryptisrgx1 [jdk]`. Of these, 54 matched upstream and 55 used generated names.
+  Existing scripts using fingerprint file names as aliases need the new names.
 - **R35** `build-info.txt` records each SDK as `<dir>@sha256:<verified pin>`, not just its name.
-- **R37** Hotspot's gtest suite is not built in release 1 (no `--with-gtest`); its six jtreg wrappers
-  are listed. Cost: libjvm unit-level regressions on 10.9 go undetected until it is.
+- **R37** HotSpot's six jtreg GoogleTest wrappers use the launcher and test VM from
+  `test-image-hotspot-gtest`. The build keeps these under `test-natives/hotspot/gtest/server`
+  alongside the jtreg natives. Only the standard VM goes into the package.
 - **R38** `InheritedChannelTest` is listed under R30: its echo test sends UDP to `getLocalHost()`.
 - **R39** The test natives include `test/lib`'s (`test-image-lib-native`, notably
   `libVThreadPinner`), which the virtual-thread pinning tests load.
@@ -294,6 +297,18 @@ that every cited one is defined here). Each says what was decided, why, and what
   `tests/jtreg.sh` reads after the main list (`tests/jtreg.sh JDK tests/known-failures/x86_64-10.9.txt
   tests/known-failures/x86_64-10.9-multihomed-host.txt`), so the release gate is not blind to them.
   Cost: a native gate on that box must pass the overlay too.
+
+  `PromiscuousIPv6` is on the release list. `gh run download 52828471563 -n vm-test-jdk-logs`
+  gave `NoRouteToHostException: No route to host` in `jtreg-work/jdk/report/text/summary.txt`.
+  Running `java -cp ipv6.jar PromiscuousIPv6` (the pinned test and its test/lib classes)
+  on 10.9.5 reproduced it on en0 in a single-NIC guest (.31, 13F1911) and en2 on the
+  multihomed Mac. The joins succeeded in each case. `DatagramChannelImpl.send0` then
+  failed at the first interface-local send
+  (`ff11::203:405`, line 74). The guest's system socket reproduced the failure without Java.
+  In `/usr/bin/python`, with `IPV6_MULTICAST_IF` set to the index of en0 or lo0,
+  `sendto("x", (group, 54321, 0, scope))` on an IPv6 UDP socket returned errno 65 for
+  `ff11::203:405` and `ff01::203:405` but sent one byte to the link-local `ff12::203:405`
+  and `ff02::203:405`. Results were identical for scope ID zero and the interface index.
 
   The release list includes the intermittent ManySourcesAndTargets receive timeout.
   `gh api --allow-escape-sequences repos/Mavergreen/jdk-25/actions/jobs/152432952326/logs`

@@ -8,6 +8,7 @@
 #          fetch_clang22.sh (its Linux archive on Linux, clang22-cross on a modern Mac). CC never reads the driver's .cfg: target,
 #          SDK (shipyard's fetch_sdk.sh pin) and linker (lld) are all explicit. Recaulk is the release
 #          components/recaulk/version pins, extracted on every host.
+#          jdk_processinfo_overlay SDK prints a clang VFS overlay for the pinned SDK's NSProcessInfo.h.
 #          jdk_boot_jdk prints the boot JDK's home. On Mac OS X 10.9 that is our own
 #          /usr/local/mavergreen/jdk25, refused unless its bin/java runs; on Linux the Temurin x64 build
 #          components/bootjdk/version pins, and on a modern Mac the Temurin aarch64 build
@@ -152,6 +153,14 @@ jdk_toolchain() {
   [ -f "$RECAULK_LIB" ] && [ -d "$RECAULK_INCLUDE" ] || {
     echo "jdk_toolchain: recaulk $_pt_rv has no lib/librecaulk.a or include/recaulk" >&2; return 1; }
   export RECAULK_LIB RECAULK_INCLUDE
+}
+
+jdk_processinfo_overlay() {
+  _pi_cmake="${CMAKE:-$(command -v shipyard-cmake || echo /usr/local/mavergreen/bin/shipyard-cmake)}"
+  _pi_out="$(jdk_build_root)/toolchain/processinfo"
+  rm -rf "$_pi_out" || return 1
+  "$_pi_cmake" -DSDK="$1" -DRECIPES="${RECAULK_LIB%/lib/*}/share/sdk-metadata/recipes.json" \
+    -DOUTPUT="$_pi_out" -P "$MAVERICKS_ROOT/build/processinfo.cmake"
 }
 
 jdk_boot_jdk() {
