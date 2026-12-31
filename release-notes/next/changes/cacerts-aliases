@@ -1,0 +1,1 @@
+The bundled trust store now uses OpenJDK certificate names where available, so keytool can look up roots by their familiar names.

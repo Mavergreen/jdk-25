@@ -6,7 +6,7 @@
 #          Fetches the pinned source into $(jdk_build_root)/src, applies patches/ with shipyard's
 #          apply_patches.sh, configures and builds `make images` in $(jdk_build_root)/build, and
 #          replaces $(jdk_build_root)/image with the JDK home and $(jdk_build_root)/test-natives with
-#          the jtreg test natives (hotspot/jtreg/native and jdk/jtreg/native: tests/jtreg.sh's
+#          the test natives (hotspot/gtest and both roots’ jtreg/native: tests/jtreg.sh's
 #          JTREG_NATIVEPATH).
 #          Writes $(jdk_build_root)/build-info.txt, whose host says where it was built.
 #          On Mac OS X 10.9 the build is native (docs/NATIVE-BUILD.md): the installed jdk25 boots it,
@@ -53,6 +53,7 @@ sh "$SHIPYARD_SCRIPTS/apply_patches.sh" "$src" "$MAVERICKS_ROOT/patches"
 #           Recaulk's headers back-fill the 10.9 SDK and redeclare what the 11.3 SDK already has
 #           (pthread/qos.h's qos_class_t).
 rflags="-isystem$RECAULK_INCLUDE"
+props_overlay="$(jdk_processinfo_overlay "$sdk")" || die "jdk_processinfo_overlay failed"
 # spec: PORT.md ruling R21 -- jdk_link_flags: Recaulk, clang22's libc++.a hidden and libc++abi, on every link
 lflags="$(jdk_link_flags)" || die "jdk_link_flags failed"
 # spec: PORT.md ruling R56 -- on Mac OS X 10.9 the build tools link through that route too, by
@@ -97,7 +98,14 @@ AUTOCONF="$(jdk_autoconf)" || die "jdk_autoconf failed"
 export AUTOCONF
 # spec: ruling R34 -- lib/security/cacerts holds the family ca-certs release's trusted roots, not
 #       upstream's list; GenerateCacerts makes one entry per file, aliased "<file name> [jdk]".
-cacerts="$(jdk_ca_certs)" || die "jdk_ca_certs failed"
+roots="$(jdk_ca_certs)" || die "jdk_ca_certs failed"
+cacerts="$root/cacerts"
+rm -rf "$cacerts"
+"$boot/bin/java" "$SELF/CacertsAliases.java" "$roots" "$src/src/java.base/share/data/cacerts" "$cacerts" \
+  || die "naming ca-certs roots failed"
+gtest="$root/googletest"
+rm -rf "$gtest"
+sh "$SELF/fetch-gtest.sh" "$root/downloads" "$gtest" || die "fetch-gtest failed"
 target="$(jdk_target_args)"
 buildcc="$(jdk_build_cc "$wrap")" || die "jdk_build_cc failed"
 # spec: PORT.md ruling R57 -- on Mac OS X 10.9 configure's CODESIGN is jdk_codesign_shim's; the cross
@@ -153,11 +161,12 @@ rm -rf "$out"; mkdir -p "$out"
   --with-boot-jdk="$boot" \
   --with-sysroot="$sdk" \
   --with-toolchain-type=clang \
-  --with-extra-cflags="$vflags $rflags" \
+  --with-extra-cflags="$vflags $rflags -ivfsoverlay$props_overlay" \
   --with-extra-cxxflags="$vflags $rflags" \
   --with-extra-ldflags="$vflags -fuse-ld=lld $lflags" \
   --with-native-debug-symbols=none \
   --disable-cds-archive \
+  --with-gtest="$gtest" \
   --with-cacerts-src="$cacerts" \
   --disable-warnings-as-errors \
   $vargs \
@@ -183,8 +192,8 @@ make -C "$out" JOBS="$jobs" images || die "make images failed"
 # spec: ruling R39 -- test-image-lib-native builds test/lib's natives (libVThreadPinner, which the
 #       virtual-thread pinning tests load) and make/test/BuildTestLibNative.gmk copies them into both
 #       roots' jtreg/native, so the copy below carries them.
-make -C "$out" JOBS="$jobs" test-image-hotspot-jtreg-native test-image-jdk-jtreg-native test-image-lib-native \
-  || die "make test-image-hotspot-jtreg-native test-image-jdk-jtreg-native test-image-lib-native failed"
+make -C "$out" JOBS="$jobs" test-image-hotspot-gtest test-image-hotspot-jtreg-native test-image-jdk-jtreg-native test-image-lib-native \
+  || die "make test-image-hotspot-gtest test-image-hotspot-jtreg-native test-image-jdk-jtreg-native test-image-lib-native failed"
 
 img="$out/images/jdk"
 [ -x "$img/bin/java" ] || die "make images left no $img/bin/java"
@@ -196,6 +205,7 @@ for r in hotspot jdk; do
   mkdir -p "$root/test-natives/$r/jtreg"
   cp -pR "$out/images/test/$r/jtreg/native" "$root/test-natives/$r/jtreg/native"
 done
+cp -pR "$out/images/test/hotspot/gtest" "$root/test-natives/hotspot/"
 
 features="$(sed -n 's/^JVM_FEATURES_server *:= *//p' "$out/spec.gmk" | tr ' ' ',')"
 # spec: ruling R35 -- each SDK is recorded as its directory and the SHA-256 fetch_sdk.sh verified its
@@ -220,7 +230,7 @@ sh "$SHIPYARD_SCRIPTS/build-info.sh" "$root/build-info.txt" \
   "sdk=$(sdk_pin x86_64)" \
   "appkit-sdk=$(sdk_pin arm64)" \
   "ca-certs=$(jdk_pin ca-certs)" \
-  "ca-certs-roots=$(find "$cacerts" -name '*.pem' | wc -l | tr -d ' ')" \
+  "ca-certs-roots=$(find "$roots" -name '*.pem' | wc -l | tr -d ' ')" \
   "pandoc=$(if [ -n "$pandoc" ]; then sed -n 's/^VERSION=//p' "$MAVERICKS_ROOT/components/pandoc/version"; else echo none; fi)" \
   "features=$features"
 echo "build-jdk: $root/image"

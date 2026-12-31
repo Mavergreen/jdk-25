@@ -42,11 +42,14 @@ How the GUI is tested:
 - **In CI:** a Mavericks guest with an Aqua session runs JavaFX and checks the Swing
   [accessibility tree](docs/ACCESSIBILITY.md), file destinations and application packaging.
   The headless guests run the JDK and HotSpot tests.
+- **With VoiceOver:** the [Swing audio check](docs/ACCESSIBILITY.md) confirmed spoken
+  menu items, field and button focus, activation and the updated greeting on 10.9.5.
+
+See [JavaFX on Mavericks](docs/JAVAFX.md) for window styles, scaling, clipboard and drag tests,
+VoiceOver, and the native dependencies blocking media and WebView.
 
 ## Limitations
 
-- **VoiceOver:** Swing now exposes controls to Mavericks through AppKit's legacy accessibility
-  API. Automated checks inspect the controls and actions. Spoken output still needs a listening test.
 - **Printing to a file:** use the PDF button in the Mac print dialog. The cross-platform dialog
   now reports an error if a print service discards a requested file destination.
 

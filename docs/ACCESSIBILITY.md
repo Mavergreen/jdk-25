@@ -28,7 +28,32 @@ the application's own controls.
 For spoken output, run `SMOKE_GUI_HOLD=1 sh tests/smoke-gui.sh` with VoiceOver on.
 Check the Smoke menu, the Your name field, the Say hello button and the result
 label. Confirm Tab moves the VoiceOver cursor with focus and Control-Option-Space
-activates the button. The spoken result remains UNVERIFIED until this manual pass.
+activates the button. Use Control-Option-Right to reach the result label.
+
+## VoiceOver audio on the published .31 package
+
+On 2026-12-30, a disposable 10.9.5 guest with the released JDK and VoiceOver
+running in Aqua opened the fixture with
+`JDK_HOME=/usr/local/mavergreen/jdk25 SMOKE_GUI_HOLD=1 sh tests/smoke-gui.sh`.
+The guest used the current mavericks-vm Aqua helper. The older helper in
+the local VM checkout produced a HeadlessException.
+
+The guest sent audio to the QEMU USB device. The test recorded the guest
+output as PCM, converted it to 16 kHz mono and transcribed it locally with
+faster-whisper 1.2.1, base.en, beam size 5. The following phrases are from
+the recording, with capitalization normalized.
+
+| Action | Transcribed speech |
+|---|---|
+| Navigate to Smoke in the menu bar and open it | “Smoke menu one item”, “Say hello” |
+| Close the menu and enter Ada | “Your name, edit text”, “A, D, A, Ada” |
+| Press Tab | “Say hello button” |
+| Press Control-Option-Space | “Click Say hello button” |
+| Press Control-Option-Right | “Hello, Ada” |
+
+The VoiceOver cursor framed the updated label. This verifies the tested
+controls through recorded audio and automatic transcription. No human
+listening assessment was performed.
 
 ## Development checks on 10.9.5
 

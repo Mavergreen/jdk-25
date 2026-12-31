@@ -44,6 +44,9 @@ scripts/gen-link-opt.sh on-target
 tests/zgc-reserve-mavericks.sh on-target
 tests/binary-backports-hook-mavericks.sh on-target
 tests/javafx-smoke-mavericks.sh on-target
+tests/javafx-ax/run.sh on-target
+tests/javafx-desktop/run.sh on-target
+tests/javafx-optional/run.sh on-target
 tests/accessibility-mavericks.sh on-target
 tests/gradle-kotlin-mavericks.sh on-target
 tests/print-destination-mavericks.sh on-target
@@ -52,6 +55,7 @@ tests/smoke-usr-bin.sh gated
 tests/smoke-usr-bin-test.sh gated
 build/toolchain.sh native: the boot JDK, built for this host, and jtreg built with it
 tests/boot-jdk-test.sh native: the boot JDK, built for this host
+tests/cacerts-aliases-test.sh native: the boot JDK, built for this host
 tests/binary-backports-hook-test.sh native: the boot JDK, built for this host
 build/build-jdk.sh native: the Linux build JDK it builds for this host (PORT.md ruling R67)
 tests/package-manifest-test.sh native: stand-in shell scripts; the real image is expanded, never run
